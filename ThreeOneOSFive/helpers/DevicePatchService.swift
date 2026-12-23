@@ -13,7 +13,11 @@ enum DevicePatchService {
         guard let containerPath = ContainerStore.resolveAppContainerPath(bundleID: NormalAvatarPatch.targetBundleID) else {
             throw PatchPackageError.targetAppUnavailable(NormalAvatarPatch.targetBundleID)
         }
+        let grantHandle = ContainerStore.grantContainerAccess(containerPath)
         let project = patch.makeProject(containerPath: containerPath)
+        if grantHandle >= 0 {
+            bad_query_release(grantHandle)
+        }
         return try apply(project: project, targetBundleID: NormalAvatarPatch.targetBundleID)
     }
 
@@ -161,6 +165,12 @@ enum DevicePatchService {
         operation: ([String: URL]) throws -> T
     ) throws -> T {
         var roots: [String: URL] = [:]
+        var grantHandles: [Int64] = []
+        defer {
+            for handle in grantHandles where handle >= 0 {
+                bad_query_release(handle)
+            }
+        }
 
         for bundleID in bundleIDs {
             guard let path = ContainerStore.resolveAppContainerPath(bundleID: bundleID) else {
@@ -175,6 +185,10 @@ enum DevicePatchService {
                 || lc.contains("/data/application/")
             guard isValidContainer else {
                 throw PatchPackageError.targetAppUnavailable(bundleID)
+            }
+            let handle = ContainerStore.grantContainerAccess(path)
+            if handle >= 0 {
+                grantHandles.append(handle)
             }
             roots[bundleID] = PatchPathValidator.canonicalFileURL(URL(fileURLWithPath: path, isDirectory: true))
         }

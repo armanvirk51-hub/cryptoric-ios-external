@@ -175,28 +175,78 @@ enum ContainerStore {
             "/private/var/containers/Data/Application"
         ]
 
+        let isNormalFF = (lower == "com.dts.freefireth" || lower == "com.dts.freefire" || lower == "com.garena.game.ff")
+
         for root in containerRoots {
-            // Try traversal grant first (iOS 26+), then plain enumerate
+            // Try traversal grant first (iOS 26+/27+), then plain enumerate
             let grantedDirs = enumerateDirectoriesWithTraversalGrant(path: root)
             let dirs = grantedDirs.isEmpty ? enumerateDirectories(path: root) : grantedDirs
             guard !dirs.isEmpty else { continue }
 
             for dir in dirs {
                 guard UUID(uuidString: (dir as NSString).lastPathComponent) != nil else { continue }
-                guard let metadata = readContainerMetadata(containerPath: dir) else { continue }
-                // Match any candidate bundle ID
-                guard candidateSet.contains(metadata.bundleID) else { continue }
+                let handle = grantContainerAccess(dir)
+                defer {
+                    if handle >= 0 { bad_query_release(handle) }
+                }
+
+                var matchedID: String? = nil
+                if let metadata = readContainerMetadata(containerPath: dir) {
+                    let metaLower = metadata.bundleID.lowercased()
+                    let nameLower = metadata.displayName.lowercased()
+                    if candidateSet.contains(metadata.bundleID) {
+                        matchedID = metadata.bundleID
+                    } else if isNormalFF
+                                && ((metaLower.contains("freefire") && !metaLower.contains("max") && !metaLower.contains("ind"))
+                                    || (nameLower.contains("free fire") && !nameLower.contains("max") && !nameLower.contains("india"))) {
+                        matchedID = metadata.bundleID
+                    }
+                }
+
+                if matchedID == nil {
+                    // Fallback when MCM metadata plist is unavailable on iOS 26+/27+:
+                    // inspect Saved Application State and Preferences just like Files tab.
+                    let fm = FileManager.default
+                    let libraryPath = (dir as NSString).appendingPathComponent("Library")
+                    let savedStatePath = (libraryPath as NSString).appendingPathComponent("Saved Application State")
+                    let preferencesPath = (libraryPath as NSString).appendingPathComponent("Preferences")
+                    let savedStates = (try? fm.contentsOfDirectory(atPath: savedStatePath)) ?? []
+                    let preferences = (try? fm.contentsOfDirectory(atPath: preferencesPath)) ?? []
+                    let inferred = ContainerBundleCandidateResolver.candidates(
+                        savedStateNames: savedStates,
+                        preferenceFileNames: preferences
+                    )
+                    if let hit = inferred.first(where: { cand in
+                        let cl = cand.lowercased()
+                        if candidateSet.contains(cand) { return true }
+                        return isNormalFF && cl.contains("freefire") && !cl.contains("max") && !cl.contains("ind")
+                    }) {
+                        matchedID = hit
+                    } else if isNormalFF {
+                        let contentCache = (dir as NSString).appendingPathComponent("Documents/contentcache")
+                        let avatarHint = (contentCache as NSString).appendingPathComponent("Optional/ios/optionalavatarres/gameassetbundles")
+                        let compulsoryHint = (contentCache as NSString).appendingPathComponent("Compulsory/ios/gameassetbundles")
+                        if fm.fileExists(atPath: avatarHint) || fm.fileExists(atPath: compulsoryHint) {
+                            let allNames = (savedStates + preferences).joined(separator: " ").lowercased()
+                            if !allNames.contains("freefiremax") && !allNames.contains("freefireind") {
+                                matchedID = bundleID
+                            }
+                        }
+                    }
+                }
+
+                guard let resolvedID = matchedID else { continue }
                 let canonical = ContainerDiscoveryMerger.canonicalPath(dir)
                 guard isApplicationContainerPath(canonical) else {
                     // Accept if it looks like any containers/data/application path
                     let lc = canonical.lowercased()
                     if lc.contains("/containers/data/application/") || lc.contains("/data/application/") {
-                        log("patch: metadata scan resolved (alt root) \(metadata.bundleID) -> \(canonical)")
+                        log("patch: metadata scan resolved (alt root) \(resolvedID) -> \(canonical)")
                         return canonical
                     }
                     continue
                 }
-                log("patch: metadata scan resolved \(metadata.bundleID) -> \(canonical)")
+                log("patch: metadata scan resolved \(resolvedID) -> \(canonical)")
                 return canonical
             }
         }
