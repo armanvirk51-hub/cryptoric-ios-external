@@ -17,6 +17,38 @@ enum DevicePatchService {
         return try apply(project: project, targetBundleID: NormalAvatarPatch.targetBundleID)
     }
 
+    static func restoreNormalAvatarToOriginal() throws {
+        let originalData = NormalAvatarPatch.originalPayloadData
+        guard !originalData.isEmpty else {
+            throw PatchPackageError.restoreFailed
+        }
+
+        try withResolvedContainers(bundleIDs: [NormalAvatarPatch.targetBundleID]) { roots in
+            guard let root = roots[NormalAvatarPatch.targetBundleID] else {
+                throw PatchPackageError.targetAppUnavailable(NormalAvatarPatch.targetBundleID)
+            }
+            let relativePath = NormalAvatarPatch.resolveTargetRelativePath(in: root.path)
+            let targetURL = try PatchPathValidator.resolveContainedTargetURL(
+                relativePath: relativePath,
+                containerRoot: root
+            )
+            let parentDir = targetURL.deletingLastPathComponent()
+            if !FileManager.default.fileExists(atPath: parentDir.path) {
+                try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+            }
+            try originalData.write(to: targetURL, options: [.atomic])
+        }
+
+        if let backupRoot = try? PatchProjectLibrary.backupRootURL() {
+            for patch in NormalAvatarPatch.allCases {
+                let projectDir = backupRoot.appendingPathComponent(patch.projectID.uuidString, isDirectory: true)
+                if FileManager.default.fileExists(atPath: projectDir.path) {
+                    try? FileManager.default.removeItem(at: projectDir)
+                }
+            }
+        }
+    }
+
     static func apply(project: PatchProject, targetBundleID: String? = nil) throws -> PatchTransactionReceipt {
         let activeProject = targetBundleID != nil ? remapProject(project, to: targetBundleID!) : project
         let bundleIDs = orderedBundleIdentifiers(in: activeProject)

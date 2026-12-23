@@ -670,10 +670,11 @@ struct ContentView: View {
             "AIM NHE TAM FFMAX.3105"
         ]
         DispatchQueue.global(qos: .background).async {
-            for normalPatch in NormalAvatarPatch.allCases {
-                if DevicePatchService.latestReceipt(projectID: normalPatch.projectID) != nil {
-                    try? DevicePatchService.restoreAll(projectID: normalPatch.projectID)
-                }
+            let hasActiveNormal = NormalAvatarPatch.allCases.contains {
+                DevicePatchService.latestReceipt(projectID: $0.projectID) != nil
+            }
+            if hasActiveNormal {
+                try? DevicePatchService.restoreNormalAvatarToOriginal()
             }
             for pkg in packages {
                 if let item = self.findPatchItem(for: pkg),
@@ -996,7 +997,7 @@ struct ContentView: View {
             let result: PatchActionResult
             do {
                 if wasEnabled {
-                    try DevicePatchService.restoreAll(projectID: patch.projectID)
+                    try DevicePatchService.restoreNormalAvatarToOriginal()
                     result = .restored
                 } else {
                     _ = try DevicePatchService.applyNormalAvatarPatch(patch)
