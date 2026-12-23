@@ -77,12 +77,15 @@ enum ContainerStore {
         // Instant fallback for Free Fire variations — covers all known bundle IDs across
         // App Store regions, TestFlight, and alternate publisher accounts:
         let fallbackCandidates: [String]
-        if bundleID.contains("freefireind") || bundleID.contains("freefireth")
+        if bundleID == "com.dts.freefireth" || bundleID == "com.dts.freefire" || bundleID == "com.garena.game.ff" {
+            fallbackCandidates = [
+                "com.dts.freefireth", "com.dts.freefire", "com.garena.game.ff"
+            ]
+        } else if bundleID.contains("freefireind")
             || bundleID.contains("freefirein") || bundleID == "com.garena.game.ffi" {
             fallbackCandidates = [
                 "com.dts.freefireind", "com.garena.game.ffi",
-                "com.dts.freefireth",  "com.dts.freefirein",
-                "com.dts.freefiremax.in", "com.garena.game.ffin"
+                "com.dts.freefirein", "com.dts.freefiremax.in", "com.garena.game.ffin"
             ]
         } else if bundleID.contains("freefiremax") || bundleID == "com.garena.game.ffm" {
             fallbackCandidates = [
@@ -107,10 +110,18 @@ enum ContainerStore {
         for (installedID, info) in installed {
             let lower = installedID.lowercased()
             let name = (info["name"] as? String ?? "").lowercased()
-            let matches = bundleID.contains("max")
-                ? (lower.contains("freefiremax") || lower.contains("ffm") || name.contains("free fire max"))
-                : ((lower.contains("freefire") || lower.contains("ffi") || name.contains("free fire"))
-                   && !lower.contains("max") && !name.contains("max"))
+            let matches: Bool
+            if bundleID == "com.dts.freefireth" || bundleID == "com.dts.freefire" || bundleID == "com.garena.game.ff" {
+                matches = (lower.contains("freefireth") || lower == "com.dts.freefire" || lower == "com.garena.game.ff"
+                           || (name.contains("free fire") && !name.contains("max") && !name.contains("india")))
+                    && !lower.contains("max") && !lower.contains("ind")
+            } else if bundleID.contains("max") {
+                matches = lower.contains("freefiremax") || lower.contains("ffm") || name.contains("free fire max")
+            } else {
+                matches = (lower.contains("freefireind") || lower.contains("freefirein") || lower.contains("ffi")
+                           || name.contains("free fire india"))
+                    && !lower.contains("max") && !name.contains("max")
+            }
             if matches {
                 if let directContainer = info["container"] as? String,
                    !directContainer.isEmpty,
@@ -142,11 +153,12 @@ enum ContainerStore {
         // Try all candidate bundle IDs for Free Fire variants
         let allCandidates: [String]
         let lower = bundleID.lowercased()
-        if lower.contains("freefireind") || lower.contains("freefireth")
+        if lower == "com.dts.freefireth" || lower == "com.dts.freefire" || lower == "com.garena.game.ff" {
+            allCandidates = [bundleID, "com.dts.freefireth", "com.dts.freefire", "com.garena.game.ff"]
+        } else if lower.contains("freefireind")
             || lower.contains("freefirein") || bundleID == "com.garena.game.ffi" {
             allCandidates = [bundleID, "com.dts.freefireind", "com.garena.game.ffi",
-                             "com.dts.freefireth", "com.dts.freefirein",
-                             "com.dts.freefiremax.in", "com.garena.game.ffin"]
+                             "com.dts.freefirein", "com.dts.freefiremax.in", "com.garena.game.ffin"]
         } else if lower.contains("freefiremax") || bundleID == "com.garena.game.ffm" {
             allCandidates = [bundleID, "com.dts.freefiremax", "com.garena.game.ffm",
                              "com.dts.freefirethmax", "com.dts.freefiremaxin"]

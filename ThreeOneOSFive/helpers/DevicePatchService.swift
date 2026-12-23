@@ -1,6 +1,22 @@
 import Foundation
 
 enum DevicePatchService {
+    static func applyNormalAvatarPatch(_ patch: NormalAvatarPatch) throws -> PatchTransactionReceipt {
+        // Restore any other active FF Normal avatar patch first so the original
+        // game file backup is never overwritten by a previously applied mod.
+        for other in NormalAvatarPatch.allCases where other != patch {
+            if latestReceipt(projectID: other.projectID) != nil {
+                try restoreAll(projectID: other.projectID)
+            }
+        }
+
+        guard let containerPath = ContainerStore.resolveAppContainerPath(bundleID: NormalAvatarPatch.targetBundleID) else {
+            throw PatchPackageError.targetAppUnavailable(NormalAvatarPatch.targetBundleID)
+        }
+        let project = patch.makeProject(containerPath: containerPath)
+        return try apply(project: project, targetBundleID: NormalAvatarPatch.targetBundleID)
+    }
+
     static func apply(project: PatchProject, targetBundleID: String? = nil) throws -> PatchTransactionReceipt {
         let activeProject = targetBundleID != nil ? remapProject(project, to: targetBundleID!) : project
         let bundleIDs = orderedBundleIdentifiers(in: activeProject)

@@ -11,19 +11,35 @@ struct ContentView: View {
     @StateObject private var patchStore = PatchProjectStore()
     @State private var patchOperationBusy = false
     @State private var patchMessage = "READY — SELECT A PATCH"
-    @State private var selectedGame: GameMode = .india
+    @State private var selectedGame: GameMode = .normal
     @State private var now = Date()
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-    // FF INDIA states
+    // FF NORMAL states (XenonZa Avatar Patches)
+    @State private var activeNormalPatch: NormalAvatarPatch? = nil
+    // FF INDIA / FF MAX states (Locked)
     @State private var indiaModMenuEnabled = false
-    // FF MAX states
     @State private var maxAimNheTamEnabled = false
     @StateObject private var streamerManager = StreamerProofManager.shared
 
     private enum GameMode: String, CaseIterable {
+        case normal = "FF NORMAL"
         case india  = "FF INDIA"
         case max    = "FF MAX"
-        var launchScheme: String { self == .india ? "freefireind" : "freefiremax" }
+        var launchScheme: String {
+            switch self {
+            case .normal: return "freefireth"
+            case .india:  return "freefireind"
+            case .max:    return "freefiremax"
+            }
+        }
+        var isLocked: Bool { self != .normal }
+        var iconName: String {
+            switch self {
+            case .normal: return "flame.fill"
+            case .india:  return "flag.fill"
+            case .max:    return "bolt.shield.fill"
+            }
+        }
         var patchPrefix: String { "Cryptoric" }
     }
 
@@ -323,31 +339,47 @@ struct ContentView: View {
             // Game mode switcher
             gameModeSwitcher
 
-            // Premium Hero Feature Card presentation
-            if selectedGame == .india {
-                heroPatchCard(
+            // Patch cards by selected game mode
+            if selectedGame == .normal {
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 12),
+                        GridItem(.flexible(), spacing: 12)
+                    ],
+                    spacing: 12
+                ) {
+                    ForEach(NormalAvatarPatch.allCases) { patch in
+                        PatchOptionCard(
+                            name: patch.title,
+                            target: patch.hasAntenna ? "FF NORMAL • ANTENNA" : "FF NORMAL • AVATAR",
+                            iconName: patch.iconName,
+                            isEnabled: Binding(
+                                get: { activeNormalPatch == patch },
+                                set: { _ in }
+                            ),
+                            isBusy: patchOperationBusy,
+                            isLocked: false,
+                            activeColor: patch.hasAntenna
+                                ? Color(red: 0.94, green: 0.48, blue: 0.18)
+                                : AppTheme.activeGreen
+                        ) {
+                            toggleNormalAvatarPatch(patch)
+                        }
+                    }
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            } else if selectedGame == .india {
+                lockedPatchCard(
                     name: "Mode Menu",
                     target: "FREE FIRE • INDIA",
-                    package: "Fluorite menu IN.3105",
-                    icon: "slider.horizontal.3",
-                    badgeText: "IN.3105 VIP",
-                    features: ["In-Game Menu", "Silent Bypass", "Anti-Detect", "Memory Guard"],
-                    description: "Full in-game visual & feature mod menu with silent password bypass. Zero prompt on launch.",
-                    state: $indiaModMenuEnabled,
-                    activeColor: Color(red: 0.22, green: 0.72, blue: 0.42)
+                    icon: "slider.horizontal.3"
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
             } else {
-                heroPatchCard(
+                lockedPatchCard(
                     name: "Aim Head",
                     target: "FREE FIRE • MAX",
-                    package: "AIM NHE TAM FFMAX.3105",
-                    icon: "viewfinder",
-                    badgeText: "FFMAX VIP",
-                    features: ["Headshot Precision", "Zero Recoil Mod", "Anti-Ban Safe", "Fast Inject"],
-                    description: "Ultra-calibrated head tracking modification engineered specifically for Free Fire MAX.",
-                    state: $maxAimNheTamEnabled,
-                    activeColor: Color(red: 0.94, green: 0.28, blue: 0.28)
+                    icon: "viewfinder"
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
@@ -365,12 +397,15 @@ struct ContentView: View {
                         selectedGame = mode
                     }
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: mode == .india ? "flag.fill" : "bolt.shield.fill")
-                            .font(.system(size: 12, weight: .bold))
+                    HStack(spacing: 5) {
+                        Image(systemName: mode.isLocked ? "lock.fill" : mode.iconName)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(mode.isLocked ? Color.orange : (selectedGame == mode ? AppTheme.textPrimary : AppTheme.textSecondary))
                         Text(mode.rawValue)
-                            .font(.system(size: 11, weight: .bold, design: .default))
-                            .tracking(1)
+                            .font(.system(size: 10, weight: .bold, design: .default))
+                            .tracking(0.8)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                     .foregroundStyle(selectedGame == mode ? AppTheme.textPrimary : AppTheme.textSecondary)
                     .frame(maxWidth: .infinity, minHeight: 38)
@@ -454,9 +489,10 @@ struct ContentView: View {
                     .foregroundStyle(AppTheme.textPrimary)
             }
 
-            HStack(spacing: 12) {
-                clayLaunchButton(title: "FF INDIA", subtitle: "Free Fire India", icon: "flag.fill", scheme: "freefireind")
-                clayLaunchButton(title: "FF MAX", subtitle: "Free Fire MAX", icon: "bolt.shield.fill", scheme: "freefiremax")
+            HStack(spacing: 10) {
+                clayLaunchButton(title: "FF NORMAL", subtitle: "Free Fire", icon: "flame.fill", scheme: "freefireth", isLocked: false)
+                clayLaunchButton(title: "FF INDIA", subtitle: "Locked", icon: "flag.fill", scheme: "freefireind", isLocked: true)
+                clayLaunchButton(title: "FF MAX", subtitle: "Locked", icon: "bolt.shield.fill", scheme: "freefiremax", isLocked: true)
             }
 
             Button {
@@ -491,32 +527,45 @@ struct ContentView: View {
         }
     }
 
-    private func clayLaunchButton(title: String, subtitle: String, icon: String, scheme: String) -> some View {
-        Button { openGame(scheme: scheme) } label: {
+    private func clayLaunchButton(title: String, subtitle: String, icon: String, scheme: String, isLocked: Bool = false) -> some View {
+        Button {
+            if isLocked {
+                patchMessage = "\(title) — LOCKED"
+            } else {
+                openGame(scheme: scheme)
+            }
+        } label: {
             VStack(alignment: .leading, spacing: 8) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(AppTheme.depressedBackground)
-                    Image(systemName: icon)
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(AppTheme.textPrimary)
+                HStack {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(AppTheme.depressedBackground)
+                        Image(systemName: isLocked ? "lock.fill" : icon)
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(isLocked ? Color.orange : AppTheme.textPrimary)
+                    }
+                    .frame(width: 32, height: 32)
+                    Spacer()
                 }
-                .frame(width: 32, height: 32)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 13, weight: .bold, design: .default))
+                        .font(.system(size: 12, weight: .bold, design: .default))
                         .foregroundStyle(AppTheme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                     Text(subtitle)
                         .font(.system(size: 10, weight: .medium, design: .default))
-                        .foregroundStyle(AppTheme.textSecondary)
+                        .foregroundStyle(isLocked ? Color.orange : AppTheme.textSecondary)
+                        .lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 90, alignment: .leading)
-            .padding(14)
+            .padding(12)
             .claymorphicCard(cornerRadius: 22, depth: 7)
         }
         .claymorphicButtonPress()
+        .opacity(isLocked ? 0.62 : 1.0)
     }
 
     // MARK: - Footer Status & Credits
@@ -600,10 +649,14 @@ struct ContentView: View {
             return
         }
         DispatchQueue.global(qos: .userInitiated).async {
+            let activeNormal   = NormalAvatarPatch.allCases.first {
+                DevicePatchService.latestReceipt(projectID: $0.projectID) != nil
+            }
             let i_modMenu      = self.isPatchActive("Fluorite menu IN.3105", forGame: .india)
             let m_aimNheTam    = self.isPatchActive("AIM NHE TAM FFMAX.3105", forGame: .max)
 
             DispatchQueue.main.async {
+                self.activeNormalPatch   = activeNormal
                 self.indiaModMenuEnabled = i_modMenu
                 self.maxAimNheTamEnabled = m_aimNheTam
             }
@@ -617,6 +670,11 @@ struct ContentView: View {
             "AIM NHE TAM FFMAX.3105"
         ]
         DispatchQueue.global(qos: .background).async {
+            for normalPatch in NormalAvatarPatch.allCases {
+                if DevicePatchService.latestReceipt(projectID: normalPatch.projectID) != nil {
+                    try? DevicePatchService.restoreAll(projectID: normalPatch.projectID)
+                }
+            }
             for pkg in packages {
                 if let item = self.findPatchItem(for: pkg),
                    DevicePatchService.latestReceipt(projectID: item.id) != nil {
@@ -629,6 +687,7 @@ struct ContentView: View {
                 UserDefaults.standard.set(false, forKey: "patch_active_" + pkg)
             }
             DispatchQueue.main.async {
+                self.activeNormalPatch   = nil
                 self.indiaModMenuEnabled = false
                 self.maxAimNheTamEnabled = false
                 self.patchMessage        = "LICENSE INACTIVE — ALL PATCHES REMOVED"
@@ -916,6 +975,48 @@ struct ContentView: View {
                 case .restored:
                     self.setPatchState(for: packageFilename, game: currentGame, enabled: false)
                     self.patchMessage = "Restore Successful — \(packageFilename)"
+                    PatchAudioFeedback.originalRestored()
+                case .unavailable(let message):
+                    self.patchMessage = message
+                }
+                self.patchOperationBusy = false
+                self.syncPatchStates()
+            }
+        }
+    }
+
+    private func toggleNormalAvatarPatch(_ patch: NormalAvatarPatch) {
+        guard !patchOperationBusy else { return }
+        patchOperationBusy = true
+        patchMessage = "PROCESSING..."
+
+        let wasEnabled = (activeNormalPatch == patch)
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result: PatchActionResult
+            do {
+                if wasEnabled {
+                    try DevicePatchService.restoreAll(projectID: patch.projectID)
+                    result = .restored
+                } else {
+                    _ = try DevicePatchService.applyNormalAvatarPatch(patch)
+                    result = .applied
+                }
+            } catch PatchPackageError.targetAppUnavailable {
+                result = .unavailable("FAILED — Free Fire Normal container not found. Make sure the game is installed.")
+            } catch {
+                result = .unavailable("FAILED — \(error.localizedDescription)")
+            }
+
+            DispatchQueue.main.async {
+                switch result {
+                case .applied:
+                    self.activeNormalPatch = patch
+                    self.patchMessage = "Inject Successful — \(patch.title)"
+                    PatchAudioFeedback.bypassActivated()
+                case .restored:
+                    self.activeNormalPatch = nil
+                    self.patchMessage = "Restore Successful — \(patch.title)"
                     PatchAudioFeedback.originalRestored()
                 case .unavailable(let message):
                     self.patchMessage = message
