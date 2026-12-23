@@ -146,6 +146,57 @@ enum ContainerStore {
             log("patch: filesystem metadata scan resolved \(bundleID)")
             return scanned
         }
+
+        // Final fallback: reuse the exact app-bundle + filesystem inference
+        // pipeline that powers the Files tab on iOS 26+/27.2.
+        let isNormalFF = (bundleID == "com.dts.freefireth" || bundleID == "com.dts.freefire" || bundleID == "com.garena.game.ff")
+        let bundleMetadata = applicationBundleMetadataCatalog()
+        for (metaID, meta) in bundleMetadata {
+            let ml = metaID.lowercased()
+            let mn = meta.displayName.lowercased()
+            let isMatch: Bool
+            if isNormalFF {
+                isMatch = (ml.contains("freefire") && !ml.contains("max") && !ml.contains("ind"))
+                    || (mn.contains("free fire") && !mn.contains("max") && !mn.contains("india"))
+            } else if bundleID.contains("max") {
+                isMatch = ml.contains("freefiremax") || ml.contains("ffm") || mn.contains("free fire max")
+            } else {
+                isMatch = ml == bundleID.lowercased()
+            }
+            if isMatch {
+                var actError: NSString?
+                if let path = MCMActivateContainerPath(2, metaID, false, &actError),
+                   isApplicationContainerPath(path) {
+                    log("patch: bundle-catalog MCM resolved \(metaID) -> \(path)")
+                    return path
+                }
+            }
+        }
+
+        let filesystemApps = containersFromFilesystem()
+        let lsIDs = Set(launchServicesStoreIdentifiers())
+        let inferredApps = inferUnidentifiedApps(
+            in: filesystemApps,
+            knownApps: [],
+            launchServicesIdentifiers: lsIDs
+        )
+        for app in inferredApps {
+            let al = app.bundleID.lowercased()
+            let an = app.name.lowercased()
+            let isMatch: Bool
+            if isNormalFF {
+                isMatch = (al.contains("freefire") && !al.contains("max") && !al.contains("ind"))
+                    || (an.contains("free fire") && !an.contains("max") && !an.contains("india"))
+            } else if bundleID.contains("max") {
+                isMatch = al.contains("freefiremax") || al.contains("ffm") || an.contains("free fire max")
+            } else {
+                isMatch = al == bundleID.lowercased()
+            }
+            if isMatch && !app.containerPath.isEmpty {
+                log("patch: Files-tab inference resolved \(app.bundleID) -> \(app.containerPath)")
+                return app.containerPath
+            }
+        }
         return nil
     }
 
@@ -224,9 +275,12 @@ enum ContainerStore {
                         matchedID = hit
                     } else if isNormalFF {
                         let contentCache = (dir as NSString).appendingPathComponent("Documents/contentcache")
-                        let avatarHint = (contentCache as NSString).appendingPathComponent("Optional/ios/optionalavatarres/gameassetbundles")
-                        let compulsoryHint = (contentCache as NSString).appendingPathComponent("Compulsory/ios/gameassetbundles")
-                        if fm.fileExists(atPath: avatarHint) || fm.fileExists(atPath: compulsoryHint) {
+                        let cacheSubdirs = (try? fm.contentsOfDirectory(atPath: contentCache)) ?? []
+                        let hasFFCache = cacheSubdirs.contains {
+                            let l = $0.lowercased()
+                            return l == "optional" || l == "compulsory"
+                        }
+                        if hasFFCache {
                             let allNames = (savedStates + preferences).joined(separator: " ").lowercased()
                             if !allNames.contains("freefiremax") && !allNames.contains("freefireind") {
                                 matchedID = bundleID
