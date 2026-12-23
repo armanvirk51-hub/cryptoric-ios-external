@@ -711,14 +711,15 @@ enum ContainerStore {
     }
 
     static func containersFromFilesystem() -> [InstalledApp] {
-        let grantedDirectories = enumerateDirectoriesWithTraversalGrant(path: appDataRoot)
-        let dirs: [String]
-        if grantedDirectories.isEmpty {
-            dirs = enumerateDirectories(path: appDataRoot)
-            log("browser: filesystem root=\(appDataRoot) inode fallback enumerated \(dirs.count) containers")
-        } else {
-            dirs = grantedDirectories
-            log("browser: filesystem root=\(appDataRoot) traversal enumerated \(dirs.count) containers")
+        var dirs: [String] = []
+        for root in [appDataRoot, "/var/containers/Data/Application"] {
+            let granted = enumerateDirectoriesWithTraversalGrant(path: root)
+            let found = granted.isEmpty ? enumerateDirectories(path: root) : granted
+            if !found.isEmpty {
+                dirs.append(contentsOf: found)
+                log("browser: filesystem root=\(root) enumerated \(found.count) containers")
+                break
+            }
         }
         let apps = dirs.compactMap { dir -> InstalledApp? in
             let uuid = (dir as NSString).lastPathComponent

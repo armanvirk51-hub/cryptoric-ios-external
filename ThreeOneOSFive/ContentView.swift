@@ -273,6 +273,12 @@ struct ContentView: View {
                     valueColor: appState.isSupported ? AppTheme.activeGreen : Color.red
                 )
                 deviceDetailRow(
+                    label: "Sandbox",
+                    value: sandboxStatusLabel,
+                    icon: "lock.open.fill",
+                    valueColor: sandboxStatusColor
+                )
+                deviceDetailRow(
                     label: "License Key",
                     value: licenseManager.isActive ? licenseManager.formattedTimeRemaining(currentDate: now) : "NOT ACTIVATED",
                     icon: "key.fill",
@@ -992,6 +998,8 @@ struct ContentView: View {
         patchMessage = "PROCESSING..."
 
         let wasEnabled = (activeNormalPatch == patch)
+        let exploitReady = appState.exploitStatus.isSuccess
+        let exploitRunning = appState.kernelExploitRunning
 
         DispatchQueue.global(qos: .userInitiated).async {
             let result: PatchActionResult
@@ -1004,7 +1012,13 @@ struct ContentView: View {
                     result = .applied
                 }
             } catch PatchPackageError.targetAppUnavailable {
-                result = .unavailable("FAILED — Free Fire Normal container not found. Make sure the game is installed.")
+                if exploitRunning {
+                    result = .unavailable("WAIT — Sandbox exploit still running, try again in a few seconds.")
+                } else if !exploitReady {
+                    result = .unavailable("FAILED — Sandbox access inactive on iOS \(AppInfo.osVersion) (\(AppInfo.osBuild)). Check Settings → Logs.")
+                } else {
+                    result = .unavailable("FAILED — Free Fire Normal container not found. Make sure the game is installed.")
+                }
             } catch {
                 result = .unavailable("FAILED — \(error.localizedDescription)")
             }
@@ -1025,6 +1039,25 @@ struct ContentView: View {
                 self.patchOperationBusy = false
                 self.syncPatchStates()
             }
+        }
+    }
+
+    private var sandboxStatusLabel: String {
+        if appState.kernelExploitRunning { return "INITIALIZING…" }
+        switch appState.exploitStatus {
+        case .success: return "ACTIVE (R+W)"
+        case .failed(_, let code): return "FAILED (\(code))"
+        case .unsupported: return "UNSUPPORTED"
+        case .notStarted: return "PENDING"
+        }
+    }
+
+    private var sandboxStatusColor: Color {
+        if appState.kernelExploitRunning { return Color.orange }
+        switch appState.exploitStatus {
+        case .success: return AppTheme.activeGreen
+        case .failed, .unsupported: return Color.red
+        case .notStarted: return Color.orange
         }
     }
 

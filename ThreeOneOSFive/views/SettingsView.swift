@@ -151,6 +151,11 @@ struct SettingsView: View {
                 Section(language.text("common.device")) {
                     LabeledContent(language.text("dashboard.hardware_model"), value: AppInfo.displayMachineName)
                     LabeledContent(language.text("settings.ios_version"), value: "\(AppInfo.osVersion) (\(AppInfo.osBuild))")
+                    NavigationLink {
+                        LogView()
+                    } label: {
+                        Label("Diagnostic Logs", systemImage: "doc.text.magnifyingglass")
+                    }
                 }
 
                 Section {
