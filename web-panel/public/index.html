@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cryptoric External — Control Panel</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="login-screen" class="login-overlay">
+    <div class="login-card">
+      <div class="brand-badge">CRYPTORIC VIP</div>
+      <h1>Control Panel</h1>
+      <p class="muted">Sign in to manage patches, safety status, remote files &amp; KeyAuth keys.</p>
+      <form id="login-form">
+        <input type="password" id="admin-password" placeholder="Admin Password" required autocomplete="current-password" />
+        <button type="submit" class="btn primary full">Unlock Dashboard</button>
+        <p id="login-error" class="error-text"></p>
+      </form>
+    </div>
+  </div>
+
+  <div id="dashboard" class="container hidden">
+    <header class="topbar">
+      <div>
+        <div class="brand-row">
+          <span class="dot"></span>
+          <span class="brand-badge">CRYPTORIC EXTERNAL • LIVE CONTROL</span>
+        </div>
+        <h1>Patch &amp; KeyAuth Manager</h1>
+      </div>
+      <div class="topbar-actions">
+        <button id="refresh-btn" class="btn ghost">Refresh</button>
+        <button id="logout-btn" class="btn danger-outline">Lock Panel</button>
+      </div>
+    </header>
+
+    <!-- Game Mode Locks -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Game Sections</h2>
+        <span class="muted small">Lock or unlock entire game tabs in the IPA</span>
+      </div>
+      <div id="game-modes-grid" class="modes-grid"></div>
+    </section>
+
+    <!-- Upload New Remote Patch -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Add New Patch File (No IPA Update Needed)</h2>
+        <span class="muted small">Upload raw UnityFS / .xz / .3105 files directly to the app</span>
+      </div>
+      <form id="upload-form" class="upload-grid">
+        <div class="field">
+          <label>Game Section</label>
+          <select id="up-mode" required>
+            <option value="normal">FF NORMAL (com.dts.freefireth)</option>
+            <option value="max">FF MAX (com.dts.freefiremax)</option>
+            <option value="india">FF INDIA (com.dts.freefireind)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Button Title</label>
+          <input type="text" id="up-title" placeholder="e.g. Aim Head V2" required />
+        </div>
+        <div class="field">
+          <label>Safety Status</label>
+          <select id="up-safety">
+            <option value="safe">SAFE</option>
+            <option value="risky">RISKY</option>
+            <option value="banned">BAN / PATCHED</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Notice (Optional)</label>
+          <input type="text" id="up-notice" placeholder="e.g. Safe for Rank" />
+        </div>
+        <div class="field span-2">
+          <label>Target Relative Path inside Game Container (leave default for avatar file)</label>
+          <input type="text" id="up-path" placeholder="Auto-filled based on game section" />
+        </div>
+        <div class="field">
+          <label>Patch File</label>
+          <input type="file" id="up-file" required />
+        </div>
+        <div class="field checkbox-field">
+          <label class="checkbox-label">
+            <input type="checkbox" id="up-antenna" />
+            <span>Antenna Feature (orange highlight)</span>
+          </label>
+          <button type="submit" class="btn primary">Upload &amp; Push Live</button>
+        </div>
+      </form>
+      <p id="upload-status" class="status-msg"></p>
+    </section>
+
+    <!-- All Patches -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>All Patches &amp; Safety Status</h2>
+        <div class="filter-pills">
+          <button class="pill active" data-filter="all">All</button>
+          <button class="pill" data-filter="normal">FF Normal</button>
+          <button class="pill" data-filter="max">FF Max</button>
+          <button class="pill" data-filter="remote">Remote Uploaded</button>
+        </div>
+      </div>
+      <div id="patches-list" class="patches-list"></div>
+    </section>
+
+    <!-- KeyAuth Live Monitor -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>CryptoricAuth Live Keys</h2>
+        <span class="muted small">Connected to cryptoricauth.alwaysdata.net (Owner 47 • ios external)</span>
+      </div>
+      <form id="key-check-form" class="key-check-bar">
+        <input type="text" id="check-key-input" placeholder="Paste license key to verify & track live countdown..." required />
+        <button type="submit" class="btn primary">Verify &amp; Track Key</button>
+      </form>
+      <p id="key-check-status" class="status-msg"></p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>License Key</th>
+              <th>Status</th>
+              <th>Live Remaining Time</th>
+              <th>Expires At</th>
+              <th>Device / HWID</th>
+              <th>Last Seen</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="keys-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

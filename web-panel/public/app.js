@@ -1,0 +1,321 @@
+const DEFAULT_PATHS = {
+  normal: 'Documents/contentcache/Optional/ios/optionalavatarres/gameassetbundles/avatar/assetindexer.dPZCmLmuumo4oaLW5H6oNbHz1EI~3D',
+  max:    'Documents/contentcache/Compulsory/ios/gameassetbundles/avatar/assetindexer.JV5ox4JAgWmTes~2BQunuAmJqR5S8~3D',
+  india:  'Documents/contentcache/Compulsory/ios/gameassetbundles/avatar/assetindexer.dPZCmLmuumo4oaLW5H6oNbHz1EI~3D'
+};
+
+let adminPassword = sessionStorage.getItem('cryptoric_admin_pw') || '';
+let currentConfig = null;
+let currentKeys = [];
+let currentFilter = 'all';
+
+const loginScreen = document.getElementById('login-screen');
+const dashboard = document.getElementById('dashboard');
+const loginForm = document.getElementById('login-form');
+const loginError = document.getElementById('login-error');
+
+function apiHeaders(extra = {}) {
+  return { 'x-admin-password': adminPassword, ...extra };
+}
+
+async function tryLogin(pw) {
+  const res = await fetch('/api/admin/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: pw })
+  });
+  return res.ok;
+}
+
+loginForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  loginError.textContent = '';
+  const pw = document.getElementById('admin-password').value;
+  if (await tryLogin(pw)) {
+    adminPassword = pw;
+    sessionStorage.setItem('cryptoric_admin_pw', pw);
+    loginScreen.classList.add('hidden');
+    dashboard.classList.remove('hidden');
+    await loadAll();
+  } else {
+    loginError.textContent = 'Incorrect admin password';
+  }
+});
+
+document.getElementById('logout-btn').addEventListener('click', () => {
+  sessionStorage.removeItem('cryptoric_admin_pw');
+  adminPassword = '';
+  dashboard.classList.add('hidden');
+  loginScreen.classList.remove('hidden');
+});
+
+document.getElementById('refresh-btn').addEventListener('click', loadAll);
+
+document.getElementById('up-mode').addEventListener('change', (e) => {
+  document.getElementById('up-path').placeholder = DEFAULT_PATHS[e.target.value];
+});
+document.getElementById('up-path').placeholder = DEFAULT_PATHS.normal;
+
+document.querySelectorAll('.pill').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.pill').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentFilter = btn.dataset.filter;
+    renderPatches();
+  });
+});
+
+async function loadAll() {
+  const [cfgRes, keysRes] = await Promise.all([
+    fetch('/api/config'),
+    fetch('/api/admin/keys', { headers: apiHeaders() })
+  ]);
+  currentConfig = await cfgRes.json();
+  if (keysRes.ok) {
+    const kd = await keysRes.json();
+    currentKeys = kd.keys || [];
+  }
+  renderGameModes();
+  renderPatches();
+  renderKeys();
+}
+
+function renderGameModes() {
+  const grid = document.getElementById('game-modes-grid');
+  grid.innerHTML = '';
+  const labels = { normal: 'FF NORMAL', india: 'FF INDIA', max: 'FF MAX' };
+
+  Object.entries(currentConfig.gameModes).forEach(([mode, info]) => {
+    const card = document.createElement('div');
+    card.className = 'mode-card';
+    card.innerHTML = `
+      <div class="mode-top">
+        <span class="mode-title">${labels[mode] || mode.toUpperCase()}</span>
+        <span class="badge ${info.locked ? 'locked' : 'safe'}">${info.locked ? 'LOCKED' : 'UNLOCKED'}</span>
+      </div>
+      <input type="text" value="${escapeHtml(info.notice || '')}" placeholder="Section notice..." data-mode-notice="${mode}" />
+      <div class="patch-actions">
+        <button class="btn small ${info.locked ? 'primary' : 'danger-outline'}" data-toggle-mode="${mode}">
+          ${info.locked ? 'Unlock Section' : 'Lock Section'}
+        </button>
+        <button class="btn small ghost" data-save-mode="${mode}">Save Notice</button>
+      </div>
+    `;
+    grid.appendChild(card);
+  });
+
+  grid.querySelectorAll('[data-toggle-mode]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const mode = btn.dataset.toggleMode;
+      const locked = !currentConfig.gameModes[mode].locked;
+      await fetch(`/api/admin/game-mode/${mode}`, {
+        method: 'PUT',
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ locked })
+      });
+      await loadAll();
+    });
+  });
+
+  grid.querySelectorAll('[data-save-mode]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const mode = btn.dataset.saveMode;
+      const notice = grid.querySelector(`[data-mode-notice="${mode}"]`).value;
+      await fetch(`/api/admin/game-mode/${mode}`, {
+        method: 'PUT',
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ notice })
+      });
+      await loadAll();
+    });
+  });
+}
+
+function renderPatches() {
+  const list = document.getElementById('patches-list');
+  list.innerHTML = '';
+
+  const builtIn = (currentConfig.patches || []).map((p) => ({ ...p, isRemote: false }));
+  const remote = (currentConfig.remotePatches || []).map((p) => ({ ...p, isRemote: true }));
+  const all = [...builtIn, ...remote].filter((p) => {
+    if (currentFilter === 'all') return true;
+    if (currentFilter === 'remote') return p.isRemote;
+    return p.gameMode === currentFilter;
+  });
+
+  all.forEach((p) => {
+    const row = document.createElement('div');
+    row.className = 'patch-row';
+    const endpoint = p.isRemote ? `/api/admin/remote-patch/${p.id}` : `/api/admin/patch/${encodeURIComponent(p.id)}`;
+
+    row.innerHTML = `
+      <div class="patch-meta">
+        <div class="patch-name">
+          <span>${escapeHtml(p.title)}</span>
+          <span class="badge ${p.safety}">${p.safety === 'banned' ? 'BAN / PATCHED' : p.safety.toUpperCase()}</span>
+          ${p.isRemote ? '<span class="badge remote">REMOTE</span>' : ''}
+          ${p.locked ? '<span class="badge locked">LOCKED</span>' : ''}
+        </div>
+        <span class="muted small">${p.gameMode.toUpperCase()} ${p.isRemote ? `• ${escapeHtml(p.targetFilename)}` : ''}</span>
+      </div>
+      <select data-safety>
+        <option value="safe" ${p.safety === 'safe' ? 'selected' : ''}>SAFE</option>
+        <option value="risky" ${p.safety === 'risky' ? 'selected' : ''}>RISKY</option>
+        <option value="banned" ${p.safety === 'banned' ? 'selected' : ''}>BAN / PATCHED</option>
+      </select>
+      <input type="text" value="${escapeHtml(p.notice || '')}" placeholder="Safety note..." data-notice />
+      <div class="patch-actions">
+        <button class="btn small ${p.locked ? 'primary' : 'danger-outline'}" data-lock>
+          ${p.locked ? 'Unlock' : 'Lock'}
+        </button>
+        <button class="btn small ghost" data-save>Save</button>
+        ${p.isRemote ? '<button class="btn small danger-outline" data-delete>Delete</button>' : ''}
+      </div>
+    `;
+
+    row.querySelector('[data-lock]').addEventListener('click', async () => {
+      await fetch(endpoint, {
+        method: 'PUT',
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ locked: !p.locked })
+      });
+      await loadAll();
+    });
+
+    row.querySelector('[data-save]').addEventListener('click', async () => {
+      const safety = row.querySelector('[data-safety]').value;
+      const notice = row.querySelector('[data-notice]').value;
+      await fetch(endpoint, {
+        method: 'PUT',
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ safety, notice })
+      });
+      await loadAll();
+    });
+
+    if (p.isRemote) {
+      row.querySelector('[data-delete]').addEventListener('click', async () => {
+        if (!confirm(`Delete remote patch "${p.title}"?`)) return;
+        await fetch(endpoint, { method: 'DELETE', headers: apiHeaders() });
+        await loadAll();
+      });
+    }
+
+    list.appendChild(row);
+  });
+}
+
+document.getElementById('upload-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const status = document.getElementById('upload-status');
+  status.textContent = 'Uploading...';
+
+  const fd = new FormData();
+  fd.append('gameMode', document.getElementById('up-mode').value);
+  fd.append('title', document.getElementById('up-title').value);
+  fd.append('safety', document.getElementById('up-safety').value);
+  fd.append('notice', document.getElementById('up-notice').value);
+  fd.append('targetRelativePath', document.getElementById('up-path').value);
+  fd.append('hasAntenna', document.getElementById('up-antenna').checked ? 'true' : 'false');
+  fd.append('file', document.getElementById('up-file').files[0]);
+
+  const res = await fetch('/api/admin/remote-patch', {
+    method: 'POST',
+    headers: apiHeaders(),
+    body: fd
+  });
+
+  if (res.ok) {
+    status.textContent = 'Uploaded & live in app!';
+    e.target.reset();
+    await loadAll();
+  } else {
+    const err = await res.json().catch(() => ({}));
+    status.textContent = `Error: ${err.error || res.status}`;
+  }
+});
+
+document.getElementById('key-check-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const status = document.getElementById('key-check-status');
+  const key = document.getElementById('check-key-input').value.trim();
+  status.textContent = 'Checking with CryptoricAuth...';
+
+  const res = await fetch('/api/admin/keys/verify', {
+    method: 'POST',
+    headers: apiHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ key })
+  });
+  const data = await res.json();
+  if (res.ok) {
+    status.textContent = `${key}: ${data.keyInfo.status.toUpperCase()} (${data.keyInfo.message || ''})`;
+    document.getElementById('check-key-input').value = '';
+    await loadAll();
+  } else {
+    status.textContent = data.error || 'Verification failed';
+  }
+});
+
+function formatRemaining(expiresAt) {
+  if (!expiresAt) return { text: 'Lifetime / No Expiry', expired: false };
+  const diff = Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000);
+  if (diff <= 0) return { text: 'Expired', expired: true };
+  const days = Math.floor(diff / 86400);
+  const hours = Math.floor((diff % 86400) / 3600);
+  const mins = Math.floor((diff % 3600) / 60);
+  const secs = diff % 60;
+  return { text: `${days}day ${hours}hr ${mins}min ${secs}sec left`, expired: false };
+}
+
+function renderKeys() {
+  const tbody = document.getElementById('keys-tbody');
+  tbody.innerHTML = '';
+  currentKeys.forEach((k) => {
+    const rem = formatRemaining(k.expiresAt);
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><code>${escapeHtml(k.key)}</code></td>
+      <td><span class="badge ${k.status === 'active' && !rem.expired ? 'safe' : 'banned'}">${rem.expired ? 'EXPIRED' : k.status.toUpperCase()}</span></td>
+      <td><span class="countdown ${rem.expired ? 'expired' : ''}" data-exp="${k.expiresAt || ''}">${rem.text}</span></td>
+      <td class="muted small">${k.expiresAt ? new Date(k.expiresAt).toLocaleString() : '—'}</td>
+      <td class="muted small">${escapeHtml(k.device || '')} ${escapeHtml(k.hwid || '')}</td>
+      <td class="muted small">${k.lastSeen ? new Date(k.lastSeen).toLocaleString() : '—'}</td>
+      <td><button class="btn small danger-outline" data-del-key="${escapeHtml(k.key)}">Remove</button></td>
+    `;
+    tr.querySelector('[data-del-key]').addEventListener('click', async () => {
+      await fetch(`/api/admin/keys/${encodeURIComponent(k.key)}`, {
+        method: 'DELETE',
+        headers: apiHeaders()
+      });
+      await loadAll();
+    });
+    tbody.appendChild(tr);
+  });
+}
+
+// Live 1-second ticker for all key countdowns
+setInterval(() => {
+  document.querySelectorAll('.countdown').forEach((el) => {
+    const exp = el.dataset.exp;
+    if (!exp) return;
+    const rem = formatRemaining(exp);
+    el.textContent = rem.text;
+    el.classList.toggle('expired', rem.expired);
+  });
+}, 1000);
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, (m) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[m]));
+}
+
+if (adminPassword) {
+  tryLogin(adminPassword).then((ok) => {
+    if (ok) {
+      loginScreen.classList.add('hidden');
+      dashboard.classList.remove('hidden');
+      loadAll();
+    }
+  });
+}

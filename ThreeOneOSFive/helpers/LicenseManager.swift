@@ -129,6 +129,7 @@ final class LicenseManager: ObservableObject {
                     isActive = true
                     message  = result.message ?? "Activated successfully!"
                     persistActivation(key: savedKey)
+                    RemotePatchStore.sendKeyHeartbeat(key: savedKey, expiresAt: expirationDate, hwid: persistentHWID)
                 } else {
                     // Key was deleted or invalidated on the server
                     deactivate()
@@ -167,6 +168,7 @@ final class LicenseManager: ObservableObject {
                     isActive = true
                     message  = result.message ?? "Activated successfully!"
                     persistActivation(key: trimmed)
+                    RemotePatchStore.sendKeyHeartbeat(key: trimmed, expiresAt: expirationDate, hwid: persistentHWID)
                 } else {
                     deactivate()
                     message  = result.message ?? "Invalid license key"

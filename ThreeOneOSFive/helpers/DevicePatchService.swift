@@ -73,6 +73,53 @@ enum DevicePatchService {
         return try apply(project: project, targetBundleID: FFMaxAvatarPatch.targetBundleID)
     }
 
+    static func applyRemotePatch(_ remote: RemotePatchEntry, payloadData: Data) throws -> PatchTransactionReceipt {
+        if remote.gameMode == "normal" {
+            for other in NormalAvatarPatch.allCases {
+                if latestReceipt(projectID: other.projectID) != nil {
+                    try restoreAll(projectID: other.projectID)
+                }
+            }
+        } else if remote.gameMode == "max" {
+            for other in FFMaxAvatarPatch.allCases {
+                if latestReceipt(projectID: other.projectID) != nil {
+                    try restoreAll(projectID: other.projectID)
+                }
+            }
+        }
+
+        let targetBundle = remote.targetBundleID
+        if let magic = "3105PATCH\0".data(using: .utf8), payloadData.starts(with: magic) {
+            let decoded = try PatchPackageCodec.decode(payloadData, password: nil)
+            var project = decoded.project
+            project.id = remote.projectID
+            return try apply(project: project, targetBundleID: targetBundle)
+        }
+
+        guard let containerPath = ContainerStore.resolveAppContainerPath(bundleID: targetBundle) else {
+            throw PatchPackageError.targetAppUnavailable(targetBundle)
+        }
+        let grantHandle = ContainerStore.grantContainerAccess(containerPath)
+        defer {
+            if grantHandle >= 0 { bad_query_release(grantHandle) }
+        }
+        let rule = PatchRule(
+            id: remote.ruleID,
+            bundleID: targetBundle,
+            relativePath: remote.targetRelativePath,
+            replacementFilename: remote.targetFilename,
+            replacementData: payloadData
+        )
+        let project = PatchProject(
+            id: remote.projectID,
+            name: remote.title,
+            bundleIdentifiers: [targetBundle],
+            directories: [],
+            rules: [rule]
+        )
+        return try apply(project: project, targetBundleID: targetBundle)
+    }
+
     static func apply(project: PatchProject, targetBundleID: String? = nil) throws -> PatchTransactionReceipt {
         let activeProject = targetBundleID != nil ? remapProject(project, to: targetBundleID!) : project
         let bundleIDs = orderedBundleIdentifiers(in: activeProject)

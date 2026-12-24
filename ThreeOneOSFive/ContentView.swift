@@ -18,15 +18,25 @@ struct ContentView: View {
     @State private var activeNormalPatch: NormalAvatarPatch? = nil
     // FF MAX states (New Avatar Patches)
     @State private var activeFFMaxPatch: FFMaxAvatarPatch? = nil
+    // Remote uploaded patch state
+    @State private var activeRemotePatchID: String? = nil
     // FF INDIA states (Locked)
     @State private var indiaModMenuEnabled = false
     @State private var maxAimNheTamEnabled = false
     @StateObject private var streamerManager = StreamerProofManager.shared
+    @StateObject private var remoteStore = RemotePatchStore.shared
 
     private enum GameMode: String, CaseIterable {
         case normal = "FF NORMAL"
         case india  = "FF INDIA"
         case max    = "FF MAX"
+        var key: String {
+            switch self {
+            case .normal: return "normal"
+            case .india:  return "india"
+            case .max:    return "max"
+            }
+        }
         var launchScheme: String {
             switch self {
             case .normal: return "freefireth"
@@ -62,6 +72,7 @@ struct ContentView: View {
         .preferredColorScheme(.light)
         .onAppear {
             syncPatchStates()
+            remoteStore.refresh()
             streamerManager.checkCaptureState()
         }
         .onReceive(timer) { input in self.now = input }
@@ -69,6 +80,7 @@ struct ContentView: View {
             streamerManager.handleScenePhase(phase)
             guard phase == .active, !patchOperationBusy else { return }
             syncPatchStates()
+            remoteStore.refresh()
             patchMessage = "READY — SELECT A PATCH"
         }
         .onChange(of: licenseManager.isActive) { active in
@@ -348,7 +360,16 @@ struct ContentView: View {
             gameModeSwitcher
 
             // Patch cards by selected game mode
-            if selectedGame == .normal {
+            let modeLocked = remoteStore.isGameModeLocked(selectedGame.key, defaultLocked: selectedGame.isLocked)
+            if modeLocked {
+                lockedPatchCard(
+                    name: selectedGame.rawValue,
+                    target: remoteStore.config?.gameModes[selectedGame.key]?.notice ?? "LOCKED",
+                    icon: selectedGame.iconName
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            } else if selectedGame == .normal {
+                let remoteList = remoteStore.remotePatches(for: "normal")
                 LazyVGrid(
                     columns: [
                         GridItem(.flexible(), spacing: 12),
@@ -357,6 +378,7 @@ struct ContentView: View {
                     spacing: 12
                 ) {
                     ForEach(NormalAvatarPatch.allCases) { patch in
+                        let remoteInfo = remoteStore.builtInState(id: "normal:\(patch.rawValue)")
                         PatchOptionCard(
                             name: patch.title,
                             target: patch.hasAntenna ? "FF NORMAL • ANTENNA" : "FF NORMAL • AVATAR",
@@ -366,24 +388,78 @@ struct ContentView: View {
                                 set: { _ in }
                             ),
                             isBusy: patchOperationBusy,
-                            isLocked: false,
+                            isLocked: remoteInfo?.locked ?? false,
                             activeColor: patch.hasAntenna
                                 ? Color(red: 0.94, green: 0.48, blue: 0.18)
-                                : AppTheme.activeGreen
+                                : AppTheme.activeGreen,
+                            safety: remoteInfo?.safety,
+                            safetyNotice: remoteInfo?.notice
                         ) {
                             toggleNormalAvatarPatch(patch)
+                        }
+                    }
+                    ForEach(remoteList) { remote in
+                        PatchOptionCard(
+                            name: remote.title,
+                            target: (remote.hasAntenna ?? false) ? "FF NORMAL • REMOTE" : "FF NORMAL • CLOUD",
+                            iconName: remote.iconName ?? "icloud.and.arrow.down.fill",
+                            isEnabled: Binding(
+                                get: { activeRemotePatchID == remote.id },
+                                set: { _ in }
+                            ),
+                            isBusy: patchOperationBusy,
+                            isLocked: remote.locked,
+                            activeColor: (remote.hasAntenna ?? false)
+                                ? Color(red: 0.94, green: 0.48, blue: 0.18)
+                                : AppTheme.activeGreen,
+                            safety: remote.safety,
+                            safetyNotice: remote.notice
+                        ) {
+                            toggleRemotePatch(remote)
                         }
                     }
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
             } else if selectedGame == .india {
-                lockedPatchCard(
-                    name: "Mode Menu",
-                    target: "FREE FIRE • INDIA",
-                    icon: "slider.horizontal.3"
-                )
-                .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                let remoteList = remoteStore.remotePatches(for: "india")
+                if remoteList.isEmpty {
+                    lockedPatchCard(
+                        name: "Mode Menu",
+                        target: "FREE FIRE • INDIA",
+                        icon: "slider.horizontal.3"
+                    )
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                } else {
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: 12),
+                            GridItem(.flexible(), spacing: 12)
+                        ],
+                        spacing: 12
+                    ) {
+                        ForEach(remoteList) { remote in
+                            PatchOptionCard(
+                                name: remote.title,
+                                target: "FF INDIA • CLOUD",
+                                iconName: remote.iconName ?? "icloud.and.arrow.down.fill",
+                                isEnabled: Binding(
+                                    get: { activeRemotePatchID == remote.id },
+                                    set: { _ in }
+                                ),
+                                isBusy: patchOperationBusy,
+                                isLocked: remote.locked,
+                                activeColor: AppTheme.activeGreen,
+                                safety: remote.safety,
+                                safetyNotice: remote.notice
+                            ) {
+                                toggleRemotePatch(remote)
+                            }
+                        }
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                }
             } else {
+                let remoteList = remoteStore.remotePatches(for: "max")
                 LazyVGrid(
                     columns: [
                         GridItem(.flexible(), spacing: 12),
@@ -392,6 +468,7 @@ struct ContentView: View {
                     spacing: 12
                 ) {
                     ForEach(FFMaxAvatarPatch.allCases) { patch in
+                        let remoteInfo = remoteStore.builtInState(id: "max:\(patch.rawValue)")
                         PatchOptionCard(
                             name: patch.title,
                             target: patch.hasAntenna ? "FF MAX • ANTENNA" : "FF MAX • AVATAR",
@@ -401,12 +478,32 @@ struct ContentView: View {
                                 set: { _ in }
                             ),
                             isBusy: patchOperationBusy,
-                            isLocked: false,
+                            isLocked: remoteInfo?.locked ?? false,
                             activeColor: patch.hasAntenna
                                 ? Color(red: 0.94, green: 0.28, blue: 0.28)
-                                : AppTheme.activeGreen
+                                : AppTheme.activeGreen,
+                            safety: remoteInfo?.safety,
+                            safetyNotice: remoteInfo?.notice
                         ) {
                             toggleFFMaxAvatarPatch(patch)
+                        }
+                    }
+                    ForEach(remoteList) { remote in
+                        PatchOptionCard(
+                            name: remote.title,
+                            target: (remote.hasAntenna ?? false) ? "FF MAX • REMOTE" : "FF MAX • CLOUD",
+                            iconName: remote.iconName ?? "icloud.and.arrow.down.fill",
+                            isEnabled: Binding(
+                                get: { activeRemotePatchID == remote.id },
+                                set: { _ in }
+                            ),
+                            isBusy: patchOperationBusy,
+                            isLocked: remote.locked,
+                            activeColor: Color(red: 0.94, green: 0.28, blue: 0.28),
+                            safety: remote.safety,
+                            safetyNotice: remote.notice
+                        ) {
+                            toggleRemotePatch(remote)
                         }
                     }
                 }
@@ -426,10 +523,11 @@ struct ContentView: View {
                         selectedGame = mode
                     }
                 } label: {
+                    let modeLocked = remoteStore.isGameModeLocked(mode.key, defaultLocked: mode.isLocked)
                     HStack(spacing: 5) {
-                        Image(systemName: mode.isLocked ? "lock.fill" : mode.iconName)
+                        Image(systemName: modeLocked ? "lock.fill" : mode.iconName)
                             .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(mode.isLocked ? Color.orange : (selectedGame == mode ? AppTheme.textPrimary : AppTheme.textSecondary))
+                            .foregroundStyle(modeLocked ? Color.orange : (selectedGame == mode ? AppTheme.textPrimary : AppTheme.textSecondary))
                         Text(mode.rawValue)
                             .font(.system(size: 10, weight: .bold, design: .default))
                             .tracking(0.8)
@@ -1101,6 +1199,66 @@ struct ContentView: View {
         }
     }
 
+    private func toggleRemotePatch(_ remote: RemotePatchEntry) {
+        guard !patchOperationBusy else { return }
+        patchOperationBusy = true
+        patchMessage = "DOWNLOADING & PROCESSING..."
+
+        let wasEnabled = (activeRemotePatchID == remote.id)
+        let exploitReady = appState.exploitStatus.isSuccess
+        let exploitRunning = appState.kernelExploitRunning
+
+        Task {
+            let result: PatchActionResult
+            do {
+                if wasEnabled {
+                    try DevicePatchService.restoreAll(projectID: remote.projectID)
+                    result = .restored
+                } else {
+                    guard let url = URL(string: remote.downloadUrl) else {
+                        throw PatchPackageError.invalidProject
+                    }
+                    let (data, resp) = try await URLSession.shared.data(from: url)
+                    guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode), !data.isEmpty else {
+                        throw PatchPackageError.invalidProject
+                    }
+                    _ = try DevicePatchService.applyRemotePatch(remote, payloadData: data)
+                    result = .applied
+                }
+            } catch PatchPackageError.targetAppUnavailable {
+                let diag = ContainerStore.lastResolveDiagnostic
+                if exploitRunning {
+                    result = .unavailable("WAIT — Sandbox exploit still running, try again.")
+                } else if !diag.isEmpty && diag != "ok" {
+                    result = .unavailable("FAILED — \(diag)")
+                } else if !exploitReady {
+                    result = .unavailable("FAILED — Sandbox inactive on iOS \(AppInfo.osVersion) (\(AppInfo.osBuild)).")
+                } else {
+                    result = .unavailable("FAILED — Game container not found. Make sure the game is installed.")
+                }
+            } catch {
+                result = .unavailable("FAILED — \(error.localizedDescription)")
+            }
+
+            await MainActor.run {
+                switch result {
+                case .applied:
+                    self.activeRemotePatchID = remote.id
+                    self.patchMessage = "Inject Successful — \(remote.title)"
+                    PatchAudioFeedback.bypassActivated()
+                case .restored:
+                    self.activeRemotePatchID = nil
+                    self.patchMessage = "Restore Successful — \(remote.title)"
+                    PatchAudioFeedback.originalRestored()
+                case .unavailable(let message):
+                    self.patchMessage = message
+                }
+                self.patchOperationBusy = false
+                self.syncPatchStates()
+            }
+        }
+    }
+
     private var sandboxStatusLabel: String {
         if appState.kernelExploitRunning { return "INITIALIZING…" }
         switch appState.exploitStatus {
@@ -1315,7 +1473,17 @@ private struct PatchOptionCard: View {
     let isBusy: Bool
     let isLocked: Bool
     var activeColor: Color = AppTheme.activeGreen
+    var safety: RemotePatchSafety? = nil
+    var safetyNotice: String? = nil
     let action: () -> Void
+
+    private var safetyColor: Color {
+        switch safety ?? .safe {
+        case .safe:   return AppTheme.activeGreen
+        case .risky:  return Color.orange
+        case .banned: return Color.red
+        }
+    }
 
     var body: some View {
         Button(action: {
@@ -1369,17 +1537,31 @@ private struct PatchOptionCard: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(name)
                         .font(.system(size: 14, weight: .bold, design: .default))
                         .foregroundStyle(AppTheme.textPrimary)
                         .lineLimit(1)
 
-                    Text(isLocked ? "COMING SOON" : target)
-                        .font(.system(size: 9, weight: .semibold, design: .default))
-                        .tracking(0.6)
-                        .foregroundStyle(isLocked ? Color.orange.opacity(0.8) : (isEnabled ? activeColor : AppTheme.textSecondary))
-                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        if let safety {
+                            Text(safety.badgeText)
+                                .font(.system(size: 8, weight: .black, design: .default))
+                                .foregroundStyle(safetyColor)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Capsule()
+                                        .fill(safetyColor.opacity(0.14))
+                                )
+                        }
+
+                        Text(isLocked ? "LOCKED" : ((safetyNotice?.isEmpty == false ? safetyNotice! : target)))
+                            .font(.system(size: 9, weight: .semibold, design: .default))
+                            .tracking(0.4)
+                            .foregroundStyle(isLocked ? Color.orange.opacity(0.85) : (isEnabled ? activeColor : AppTheme.textSecondary))
+                            .lineLimit(1)
+                    }
                 }
             }
             .padding(14)

@@ -654,3 +654,138 @@ enum FFMaxAvatarPatch: String, CaseIterable, Identifiable {
         }
     }
 }
+
+// MARK: - Remote Web Control Panel Sync
+enum RemotePatchSafety: String, Codable {
+    case safe
+    case risky
+    case banned
+
+    var badgeText: String {
+        switch self {
+        case .safe:   return "SAFE"
+        case .risky:  return "RISKY"
+        case .banned: return "BAN RISK"
+        }
+    }
+}
+
+struct RemoteGameModeState: Codable {
+    let locked: Bool
+    let notice: String?
+}
+
+struct RemoteBuiltInPatchState: Codable, Identifiable {
+    let id: String
+    let gameMode: String
+    let title: String
+    let locked: Bool
+    let safety: RemotePatchSafety
+    let notice: String?
+}
+
+struct RemotePatchEntry: Codable, Identifiable {
+    let id: String
+    let gameMode: String
+    let title: String
+    let targetRelativePath: String
+    let targetFilename: String
+    let byteCount: Int64?
+    let locked: Bool
+    let safety: RemotePatchSafety
+    let hasAntenna: Bool?
+    let iconName: String?
+    let notice: String?
+    let downloadUrl: String
+
+    var projectID: UUID {
+        UUID(uuidString: id) ?? UUID()
+    }
+
+    var ruleID: UUID {
+        UUID(uuidString: id) ?? UUID()
+    }
+
+    var targetBundleID: String {
+        switch gameMode {
+        case "max":   return "com.dts.freefiremax"
+        case "india": return "com.dts.freefireind"
+        default:      return "com.dts.freefireth"
+        }
+    }
+}
+
+struct RemotePanelConfig: Codable {
+    let updatedAt: String?
+    let gameModes: [String: RemoteGameModeState]
+    let patches: [RemoteBuiltInPatchState]
+    let remotePatches: [RemotePatchEntry]
+}
+
+@MainActor
+final class RemotePatchStore: ObservableObject {
+    static let shared = RemotePatchStore()
+    static let panelURLStorageKey = "cryptoric_panel_base_url"
+    static let defaultPanelURL = "https://cryptoric-panel.onrender.com"
+
+    @Published private(set) var config: RemotePanelConfig?
+    @Published private(set) var isRefreshing = false
+
+    static var baseURL: String {
+        let saved = UserDefaults.standard.string(forKey: panelURLStorageKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let raw = saved.isEmpty ? defaultPanelURL : saved
+        return raw.hasSuffix("/") ? String(raw.dropLast()) : raw
+    }
+
+    func refresh() {
+        guard !isRefreshing,
+              let url = URL(string: "\(Self.baseURL)/api/config") else { return }
+        isRefreshing = true
+        Task {
+            defer { isRefreshing = false }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 10
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  let decoded = try? JSONDecoder().decode(RemotePanelConfig.self, from: data) else {
+                return
+            }
+            self.config = decoded
+        }
+    }
+
+    func isGameModeLocked(_ modeKey: String, defaultLocked: Bool) -> Bool {
+        config?.gameModes[modeKey]?.locked ?? defaultLocked
+    }
+
+    func builtInState(id: String) -> RemoteBuiltInPatchState? {
+        config?.patches.first(where: { $0.id == id })
+    }
+
+    func remotePatches(for modeKey: String) -> [RemotePatchEntry] {
+        (config?.remotePatches ?? []).filter { $0.gameMode == modeKey }
+    }
+
+    nonisolated static func sendKeyHeartbeat(key: String, expiresAt: Date?, hwid: String) {
+        guard let url = URL(string: "\(baseURL)/api/key/heartbeat") else { return }
+        var body: [String: Any] = [
+            "key": key,
+            "hwid": hwid,
+            "iosVersion": AppInfo.osVersion,
+            "device": AppInfo.displayMachineName
+        ]
+        if let expiresAt {
+            body["expiresAt"] = ISO8601DateFormatter().string(from: expiresAt)
+        }
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: body) else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = jsonData
+        req.timeoutInterval = 8
+        URLSession.shared.dataTask(with: req).resume()
+    }
+}

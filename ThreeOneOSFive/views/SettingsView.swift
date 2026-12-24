@@ -7,6 +7,7 @@ struct SettingsView: View {
     @EnvironmentObject private var licenseManager: LicenseManager
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.english.rawValue
     @AppStorage("cryptoric_streamer_proof_enabled") private var streamerProofEnabled = false
+    @AppStorage(RemotePatchStore.panelURLStorageKey) private var panelBaseURL = RemotePatchStore.defaultPanelURL
     @State private var now = Date()
     @State private var copiedKey = false
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -135,6 +136,16 @@ struct SettingsView: View {
                         dismiss()
                     } label: {
                         Label("Sign Out / Deactivate", systemImage: "rectangle.portrait.and.arrow.right")
+                    }
+                }
+
+                Section("Remote Control Panel") {
+                    TextField("Panel URL", text: $panelBaseURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    Button("Sync Patches Now") {
+                        RemotePatchStore.shared.refresh()
                     }
                 }
 
