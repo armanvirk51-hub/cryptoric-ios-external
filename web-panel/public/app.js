@@ -244,44 +244,55 @@ function renderPatches() {
       renderPatches();
     }
 
-    row.querySelector('[data-lock]').addEventListener('click', async (e) => {
-      e.target.disabled = true;
+    row.querySelector('[data-lock]').addEventListener('click', async () => {
+      const nextLocked = !p.locked;
+      applyLocalPatchUpdate({ locked: nextLocked });
       const res = await fetch(endpoint, {
         method: 'PUT',
         headers: apiHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ locked: !p.locked })
+        body: JSON.stringify({ locked: nextLocked })
       });
       if (handleUnauthorized(res)) return;
-      const data = await res.json();
-      applyLocalPatchUpdate(data.patch || data.remotePatch || { locked: !p.locked });
-      showToast(`${p.title} ${!p.locked ? 'locked' : 'unlocked'}`);
+      if (!res.ok) {
+        applyLocalPatchUpdate({ locked: p.locked });
+        showToast('Failed to update lock', 'error');
+        return;
+      }
+      showToast(`${p.title} ${nextLocked ? 'locked' : 'unlocked'}`);
     });
 
     row.querySelector('[data-safety]').addEventListener('change', async (e) => {
       const safety = e.target.value;
+      const prevSafety = p.safety;
+      applyLocalPatchUpdate({ safety });
       const res = await fetch(endpoint, {
         method: 'PUT',
         headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ safety })
       });
       if (handleUnauthorized(res)) return;
-      const data = await res.json();
-      applyLocalPatchUpdate(data.patch || data.remotePatch || { safety });
+      if (!res.ok) {
+        applyLocalPatchUpdate({ safety: prevSafety });
+        showToast('Failed to update safety', 'error');
+        return;
+      }
       showToast(`${p.title}: ${safety.toUpperCase()}`);
     });
 
-    row.querySelector('[data-save]').addEventListener('click', async (e) => {
+    row.querySelector('[data-save]').addEventListener('click', async () => {
       const safety = row.querySelector('[data-safety]').value;
       const notice = row.querySelector('[data-notice]').value;
-      e.target.disabled = true;
+      applyLocalPatchUpdate({ safety, notice });
       const res = await fetch(endpoint, {
         method: 'PUT',
         headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ safety, notice })
       });
       if (handleUnauthorized(res)) return;
-      const data = await res.json();
-      applyLocalPatchUpdate(data.patch || data.remotePatch || { safety, notice });
+      if (!res.ok) {
+        showToast('Failed to save', 'error');
+        return;
+      }
       showToast(`Saved ${p.title}`);
     });
 
