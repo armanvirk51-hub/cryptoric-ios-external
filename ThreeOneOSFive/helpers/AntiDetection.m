@@ -7,6 +7,7 @@
 //  debugger attachment and dynamic library injection.
 //
 
+#import <Foundation/Foundation.h>
 #import <unistd.h>
 #import <errno.h>
 #import <stdlib.h>
