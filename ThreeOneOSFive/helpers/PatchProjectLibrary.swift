@@ -727,7 +727,7 @@ struct RemotePanelConfig: Codable {
 final class RemotePatchStore: ObservableObject {
     static let shared = RemotePatchStore()
     nonisolated static let panelURLStorageKey = "cryptoric_panel_base_url"
-    nonisolated static let defaultPanelURL = "https://cryptoric-panel.onrender.com"
+    nonisolated static let defaultPanelURL = "https://cryptoric-control-panel.vercel.app"
 
     @Published private(set) var config: RemotePanelConfig?
     @Published private(set) var isRefreshing = false
