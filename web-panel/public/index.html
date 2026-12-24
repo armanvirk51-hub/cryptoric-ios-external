@@ -35,6 +35,12 @@
       </div>
     </header>
 
+    <!-- Ephemeral storage warning (hidden when Vercel KV / local JSON is active) -->
+    <div id="ephemeral-banner" class="panel hidden" style="border-color: rgba(245, 158, 11, 0.5); background: rgba(245, 158, 11, 0.1);">
+      <strong style="color: #fbbf24;">Action Required for Vercel Persistence:</strong>
+      <span class="small">Vercel is currently using temporary per-instance storage (<code>TMP-EPHEMERAL</code>), which can cause statuses to flip between serverless instances. Link a free <strong>Upstash Redis</strong> database in Vercel → Storage and redeploy so all changes sync reliably.</span>
+    </div>
+
     <!-- Live Stats Bar -->
     <section class="stats-grid">
       <div class="stat-card">

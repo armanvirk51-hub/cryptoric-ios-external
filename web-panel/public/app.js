@@ -105,7 +105,9 @@ async function loadAll() {
   }
   if (healthRes.ok) {
     const hd = await healthRes.json();
-    document.getElementById('storage-badge').textContent = `STORAGE: ${(hd.storage || 'local').toUpperCase()}`;
+    const st = (hd.storage || 'local').toUpperCase();
+    document.getElementById('storage-badge').textContent = `STORAGE: ${st}`;
+    document.getElementById('ephemeral-banner').classList.toggle('hidden', hd.storage !== 'tmp-ephemeral');
   }
   renderStats();
   renderGameModes();
@@ -151,14 +153,19 @@ function renderGameModes() {
     btn.addEventListener('click', async () => {
       const mode = btn.dataset.toggleMode;
       const locked = !currentConfig.gameModes[mode].locked;
+      btn.disabled = true;
       const res = await fetch(`/api/admin/game-mode/${mode}`, {
         method: 'PUT',
         headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ locked })
       });
+      btn.disabled = false;
       if (handleUnauthorized(res)) return;
+      const data = await res.json();
+      if (data.gameMode) currentConfig.gameModes[mode] = data.gameMode;
       showToast(`${mode.toUpperCase()} ${locked ? 'locked' : 'unlocked'}`);
-      await loadAll();
+      renderStats();
+      renderGameModes();
     });
   });
 
@@ -166,14 +173,18 @@ function renderGameModes() {
     btn.addEventListener('click', async () => {
       const mode = btn.dataset.saveMode;
       const notice = grid.querySelector(`[data-mode-notice="${mode}"]`).value;
+      btn.disabled = true;
       const res = await fetch(`/api/admin/game-mode/${mode}`, {
         method: 'PUT',
         headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ notice })
       });
+      btn.disabled = false;
       if (handleUnauthorized(res)) return;
+      const data = await res.json();
+      if (data.gameMode) currentConfig.gameModes[mode] = data.gameMode;
       showToast('Section notice saved');
-      await loadAll();
+      renderGameModes();
     });
   });
 }
@@ -221,36 +232,68 @@ function renderPatches() {
       </div>
     `;
 
-    row.querySelector('[data-lock]').addEventListener('click', async () => {
+    function applyLocalPatchUpdate(updated) {
+      if (p.isRemote) {
+        const idx = currentConfig.remotePatches.findIndex((x) => x.id === p.id);
+        if (idx !== -1) currentConfig.remotePatches[idx] = { ...currentConfig.remotePatches[idx], ...updated };
+      } else {
+        const idx = currentConfig.patches.findIndex((x) => x.id === p.id);
+        if (idx !== -1) currentConfig.patches[idx] = { ...currentConfig.patches[idx], ...updated };
+      }
+      renderStats();
+      renderPatches();
+    }
+
+    row.querySelector('[data-lock]').addEventListener('click', async (e) => {
+      e.target.disabled = true;
       const res = await fetch(endpoint, {
         method: 'PUT',
         headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ locked: !p.locked })
       });
       if (handleUnauthorized(res)) return;
+      const data = await res.json();
+      applyLocalPatchUpdate(data.patch || data.remotePatch || { locked: !p.locked });
       showToast(`${p.title} ${!p.locked ? 'locked' : 'unlocked'}`);
-      await loadAll();
     });
 
-    row.querySelector('[data-save]').addEventListener('click', async () => {
+    row.querySelector('[data-safety]').addEventListener('change', async (e) => {
+      const safety = e.target.value;
+      const res = await fetch(endpoint, {
+        method: 'PUT',
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ safety })
+      });
+      if (handleUnauthorized(res)) return;
+      const data = await res.json();
+      applyLocalPatchUpdate(data.patch || data.remotePatch || { safety });
+      showToast(`${p.title}: ${safety.toUpperCase()}`);
+    });
+
+    row.querySelector('[data-save]').addEventListener('click', async (e) => {
       const safety = row.querySelector('[data-safety]').value;
       const notice = row.querySelector('[data-notice]').value;
+      e.target.disabled = true;
       const res = await fetch(endpoint, {
         method: 'PUT',
         headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ safety, notice })
       });
       if (handleUnauthorized(res)) return;
-      showToast(`Updated ${p.title}`);
-      await loadAll();
+      const data = await res.json();
+      applyLocalPatchUpdate(data.patch || data.remotePatch || { safety, notice });
+      showToast(`Saved ${p.title}`);
     });
 
     if (p.isRemote) {
-      row.querySelector('[data-delete]').addEventListener('click', async () => {
+      row.querySelector('[data-delete]').addEventListener('click', async (e) => {
+        e.target.disabled = true;
         const res = await fetch(endpoint, { method: 'DELETE', headers: apiHeaders() });
         if (handleUnauthorized(res)) return;
+        currentConfig.remotePatches = currentConfig.remotePatches.filter((x) => x.id !== p.id);
         showToast(`Deleted ${p.title}`);
-        await loadAll();
+        renderStats();
+        renderPatches();
       });
     }
 

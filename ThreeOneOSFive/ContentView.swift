@@ -77,7 +77,7 @@ struct ContentView: View {
         }
         .onReceive(timer) { input in
             self.now = input
-            if Int(input.timeIntervalSince1970) % 10 == 0 {
+            if Int(input.timeIntervalSince1970) % 4 == 0 {
                 remoteStore.refresh()
             }
         }
