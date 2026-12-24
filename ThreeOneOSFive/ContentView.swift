@@ -472,8 +472,8 @@ struct ContentView: View {
             Text(patchOperationBusy ? "PROCESSING PATCH…" : patchMessage)
                 .font(.system(size: 11, weight: .bold, design: .default))
                 .foregroundStyle(AppTheme.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .lineLimit(3)
+                .minimumScaleFactor(0.75)
 
             Spacer()
         }
@@ -1012,10 +1012,13 @@ struct ContentView: View {
                     result = .applied
                 }
             } catch PatchPackageError.targetAppUnavailable {
+                let diag = ContainerStore.lastResolveDiagnostic
                 if exploitRunning {
-                    result = .unavailable("WAIT — Sandbox exploit still running, try again in a few seconds.")
+                    result = .unavailable("WAIT — Sandbox exploit still running, try again.")
+                } else if !diag.isEmpty && diag != "ok" {
+                    result = .unavailable("FAILED — \(diag)")
                 } else if !exploitReady {
-                    result = .unavailable("FAILED — Sandbox access inactive on iOS \(AppInfo.osVersion) (\(AppInfo.osBuild)). Check Settings → Logs.")
+                    result = .unavailable("FAILED — Sandbox inactive on iOS \(AppInfo.osVersion) (\(AppInfo.osBuild)).")
                 } else {
                     result = .unavailable("FAILED — Free Fire Normal container not found. Make sure the game is installed.")
                 }

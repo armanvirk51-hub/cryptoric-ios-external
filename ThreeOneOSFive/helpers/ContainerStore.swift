@@ -61,18 +61,24 @@ enum ContainerStore {
         "com.apple.compass", "com.apple.Magnifier", "com.apple.DocumentsApp"
     ]
 
+    static var lastResolveDiagnostic: String = ""
+
     static func resolveAppContainerPath(bundleID: String) -> String? {
         guard (try? PatchPathValidator.canonicalBundleIdentifier(bundleID)) == bundleID else {
+            lastResolveDiagnostic = "invalid bundleID \(bundleID)"
             return nil
         }
         var lookupError: NSString?
         if let path = MCMActivateContainerPath(2, bundleID, false, &lookupError),
            isApplicationContainerPath(path) {
             log("patch: MHA-C2 resolved \(bundleID)")
+            lastResolveDiagnostic = "ok"
             return path
         }
         let detail = lookupError.map(String.init) ?? "unavailable"
-        log("patch: MHA-C2 could not resolve \(bundleID), detail=\(detail)")
+        let hostID = Bundle.main.bundleIdentifier ?? "unknown"
+        lastResolveDiagnostic = "host=\(hostID) mcm=\(detail)"
+        log("patch: MHA-C2 could not resolve \(bundleID), host=\(hostID), detail=\(detail)")
 
         // Instant fallback for Free Fire variations — covers all known bundle IDs across
         // App Store regions, TestFlight, and alternate publisher accounts:
