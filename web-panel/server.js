@@ -90,34 +90,34 @@ function defaultState() {
 }
 
 async function kvCommand(cmd, ...args) {
-  const res = await fetch(`${KV_URL}/${cmd}/${args.map(encodeURIComponent).join('/')}`, {
+  const res = await fetch(KV_URL, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${KV_TOKEN}` }
+    headers: {
+      Authorization: `Bearer ${KV_TOKEN}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify([cmd.toUpperCase(), ...args])
   });
   if (!res.ok) throw new Error(`KV ${cmd} failed: ${res.status}`);
   return res.json();
 }
 
 async function kvSetJSON(key, value) {
-  const res = await fetch(`${KV_URL}/set/${encodeURIComponent(key)}`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${KV_TOKEN}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify(JSON.stringify(value))
-  });
-  if (!res.ok) throw new Error(`KV set failed: ${res.status}`);
+  await kvCommand('SET', key, JSON.stringify(value));
 }
 
 async function kvGetJSON(key) {
-  const res = await fetch(`${KV_URL}/get/${encodeURIComponent(key)}`, {
-    headers: { Authorization: `Bearer ${KV_TOKEN}` }
-  });
-  if (!res.ok) return null;
-  const data = await res.json();
+  const data = await kvCommand('GET', key);
   if (!data || data.result == null) return null;
-  return typeof data.result === 'string' ? JSON.parse(data.result) : data.result;
+  let parsed = data.result;
+  if (typeof parsed === 'string') {
+    parsed = JSON.parse(parsed);
+  }
+  // Recover gracefully if an older double-encoded string was stored
+  if (typeof parsed === 'string' && (parsed.startsWith('{') || parsed.startsWith('['))) {
+    parsed = JSON.parse(parsed);
+  }
+  return parsed;
 }
 
 async function loadState() {
