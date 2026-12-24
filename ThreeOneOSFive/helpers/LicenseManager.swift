@@ -288,6 +288,17 @@ final class LicenseManager: ObservableObject {
             throw CryptoricError("Server HTTP Error: \(http.statusCode)")
         }
 
+        // Anti-clock-tampering: compare device clock against HTTP Date header
+        if let dateStr = http.value(forHTTPHeaderField: "Date") {
+            let df = DateFormatter()
+            df.locale = Locale(identifier: "en_US_POSIX")
+            df.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+            if let serverDate = df.date(from: dateStr),
+               serverDate.timeIntervalSince(Date()) > 300 {
+                throw CryptoricError("System clock mismatch detected. Enable automatic date & time.")
+            }
+        }
+
         let rawString = String(data: data, encoding: .utf8) ?? ""
 
         // Extract clean JSON payload between the first '{' and last '}' to strip PHP deprecation warnings / HTML headers

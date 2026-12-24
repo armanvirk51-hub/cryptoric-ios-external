@@ -7,7 +7,9 @@ const crypto = require('crypto');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'arman@cryptoric';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'virkvirk@0053';
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256').update(`session:${ADMIN_PASSWORD}:cryptoric-v3`).digest('hex');
+const APP_CLIENT_SECRET = 'cryptoric-ios-v3-client-hmac-2026';
 
 // CryptoricAuth (KeyAuth) Config — matches LicenseManager.swift
 const CRYPTORIC_AUTH = {
@@ -18,13 +20,47 @@ const CRYPTORIC_AUTH = {
   appVersion: '1.0'
 };
 
-const DATA_DIR = path.join(__dirname, 'data');
-const UPLOADS_DIR = path.join(__dirname, 'uploads');
+// Optional Vercel KV / Upstash Redis REST persistence (recommended on Vercel)
+const KV_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '';
+const KV_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '';
+const USE_KV = Boolean(KV_URL && KV_TOKEN);
+
+// Local / Vercel /tmp fallback storage
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const BASE_STORAGE = IS_VERCEL ? '/tmp/cryptoric-panel' : __dirname;
+const DATA_DIR = path.join(BASE_STORAGE, 'data');
+const UPLOADS_DIR = path.join(BASE_STORAGE, 'uploads');
 const DB_PATH = path.join(DATA_DIR, 'config.json');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
+// MARK: - Rate Limiter (Brute-force & Spam Protection)
+const rateBuckets = new Map();
+function checkRateLimit(ip, bucket, maxAttempts, windowMs) {
+  const key = `${bucket}:${ip}`;
+  const now = Date.now();
+  const entry = rateBuckets.get(key);
+  if (!entry || now > entry.resetAt) {
+    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (entry.count >= maxAttempts) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
+function getClientIP(req) {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.length > 0) {
+    return fwd.split(',')[0].trim();
+  }
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+// MARK: - State & Persistence
 function defaultState() {
   return {
     updatedAt: new Date().toISOString(),
@@ -34,7 +70,6 @@ function defaultState() {
       max:    { locked: false, notice: '' }
     },
     patches: {
-      // FF Normal
       'normal:head':  { id: 'normal:head',  gameMode: 'normal', title: 'Aim Head',          locked: false, safety: 'safe', notice: '' },
       'normal:heada': { id: 'normal:heada', gameMode: 'normal', title: 'Aim Head + Antena', locked: false, safety: 'safe', notice: '' },
       'normal:neck':  { id: 'normal:neck',  gameMode: 'normal', title: 'Aim Neck',          locked: false, safety: 'safe', notice: '' },
@@ -43,7 +78,6 @@ function defaultState() {
       'normal:draga': { id: 'normal:draga', gameMode: 'normal', title: 'Aim Drag + Antena', locked: false, safety: 'safe', notice: '' },
       'normal:body':  { id: 'normal:body',  gameMode: 'normal', title: 'Aim Body',          locked: false, safety: 'safe', notice: '' },
       'normal:bodya': { id: 'normal:bodya', gameMode: 'normal', title: 'Aim Body + Antena', locked: false, safety: 'safe', notice: '' },
-      // FF MAX
       'max:aimDrag':      { id: 'max:aimDrag',      gameMode: 'max', title: 'Aim Drag',       locked: false, safety: 'safe', notice: '' },
       'max:dragAntenna':  { id: 'max:dragAntenna',  gameMode: 'max', title: 'Drag + Antena',  locked: false, safety: 'safe', notice: '' },
       'max:neckAntenna':  { id: 'max:neckAntenna',  gameMode: 'max', title: 'Neck + Antena',  locked: false, safety: 'safe', notice: '' },
@@ -55,11 +89,47 @@ function defaultState() {
   };
 }
 
-function loadState() {
+async function kvCommand(cmd, ...args) {
+  const res = await fetch(`${KV_URL}/${cmd}/${args.map(encodeURIComponent).join('/')}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${KV_TOKEN}` }
+  });
+  if (!res.ok) throw new Error(`KV ${cmd} failed: ${res.status}`);
+  return res.json();
+}
+
+async function kvSetJSON(key, value) {
+  const res = await fetch(`${KV_URL}/set/${encodeURIComponent(key)}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${KV_TOKEN}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(JSON.stringify(value))
+  });
+  if (!res.ok) throw new Error(`KV set failed: ${res.status}`);
+}
+
+async function kvGetJSON(key) {
+  const res = await fetch(`${KV_URL}/get/${encodeURIComponent(key)}`, {
+    headers: { Authorization: `Bearer ${KV_TOKEN}` }
+  });
+  if (!res.ok) return null;
+  const data = await res.json();
+  if (!data || data.result == null) return null;
+  return typeof data.result === 'string' ? JSON.parse(data.result) : data.result;
+}
+
+async function loadState() {
+  const def = defaultState();
   try {
-    if (fs.existsSync(DB_PATH)) {
-      const parsed = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
-      const def = defaultState();
+    let parsed = null;
+    if (USE_KV) {
+      parsed = await kvGetJSON('cryptoric:config');
+    } else if (fs.existsSync(DB_PATH)) {
+      parsed = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
+    }
+    if (parsed) {
       return {
         updatedAt: parsed.updatedAt || def.updatedAt,
         gameModes: { ...def.gameModes, ...(parsed.gameModes || {}) },
@@ -69,39 +139,99 @@ function loadState() {
       };
     }
   } catch (err) {
-    console.error('Failed to load state, using default:', err);
+    console.error('loadState error:', err.message);
   }
-  const s = defaultState();
-  saveState(s);
-  return s;
+  await saveState(def);
+  return def;
 }
 
-function saveState(state) {
+async function saveState(state) {
   state.updatedAt = new Date().toISOString();
-  fs.writeFileSync(DB_PATH, JSON.stringify(state, null, 2), 'utf8');
+  if (USE_KV) {
+    await kvSetJSON('cryptoric:config', state);
+  } else {
+    fs.writeFileSync(DB_PATH, JSON.stringify(state, null, 2), 'utf8');
+  }
 }
 
-const upload = multer({
-  storage: multer.diskStorage({
-    destination: (req, file, cb) => cb(null, UPLOADS_DIR),
-    filename: (req, file, cb) => {
-      const id = crypto.randomUUID();
-      cb(null, `${id}.bin`);
-    }
-  }),
-  limits: { fileSize: 25 * 1024 * 1024 }
-});
+async function savePatchBytes(id, buffer) {
+  if (USE_KV) {
+    await kvSetJSON(`cryptoric:file:${id}`, buffer.toString('base64'));
+  } else {
+    fs.writeFileSync(path.join(UPLOADS_DIR, `${id}.bin`), buffer);
+  }
+}
 
-app.use(cors());
-app.use(express.json({ limit: '2mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+async function loadPatchBytes(id, storedFilename) {
+  if (USE_KV) {
+    const b64 = await kvGetJSON(`cryptoric:file:${id}`);
+    return b64 ? Buffer.from(b64, 'base64') : null;
+  }
+  const fp = path.join(UPLOADS_DIR, storedFilename);
+  return fs.existsSync(fp) ? fs.readFileSync(fp) : null;
+}
+
+async function deletePatchBytes(id, storedFilename) {
+  if (USE_KV) {
+    await kvCommand('del', `cryptoric:file:${id}`).catch(() => {});
+  } else {
+    const fp = path.join(UPLOADS_DIR, storedFilename);
+    if (fs.existsSync(fp)) fs.unlinkSync(fp);
+  }
+}
+
+// MARK: - Auth & Security Helpers
+function safeEqualString(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a)).digest();
+  const hb = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+function issueAdminToken() {
+  const payload = Buffer.from(JSON.stringify({
+    sub: 'admin',
+    iat: Date.now(),
+    exp: Date.now() + 12 * 60 * 60 * 1000
+  })).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyAdminToken(token) {
+  if (!token || typeof token !== 'string') return false;
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [payload, sig] = parts;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  if (!safeEqualString(sig, expected)) return false;
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    return data.sub === 'admin' && typeof data.exp === 'number' && Date.now() < data.exp;
+  } catch {
+    return false;
+  }
+}
 
 function requireAdmin(req, res, next) {
-  const pw = req.headers['x-admin-password'] || req.query.password;
-  if (pw !== ADMIN_PASSWORD) {
-    return res.status(401).json({ error: 'Unauthorized: invalid admin password' });
+  const authHeader = req.headers.authorization || '';
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (bearer && verifyAdminToken(bearer)) {
+    return next();
   }
-  next();
+  const legacyPw = req.headers['x-admin-password'];
+  if (typeof legacyPw === 'string' && safeEqualString(legacyPw, ADMIN_PASSWORD)) {
+    return next();
+  }
+  return res.status(401).json({ error: 'Unauthorized' });
+}
+
+function sanitizeRelativePath(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim().replace(/\\/g, '/');
+  if (!trimmed || trimmed.startsWith('/') || trimmed.includes('..') || /[\x00-\x1f]/.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
 }
 
 function parseExpiration(expStr) {
@@ -121,11 +251,38 @@ function parseExpiration(expStr) {
   return null;
 }
 
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 }
+});
+
+// Security headers
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-XSS-Protection', '0');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:;"
+  );
+  next();
+});
+
+app.use(cors());
+app.use(express.json({ limit: '1mb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
 // MARK: - Public API (Consumed by iOS IPA)
 
-app.get('/api/config', (req, res) => {
-  const state = loadState();
-  const baseUrl = `${req.protocol}://${req.get('host')}`;
+app.get('/api/health', (req, res) => {
+  res.json({ ok: true, storage: USE_KV ? 'vercel-kv' : (IS_VERCEL ? 'tmp-ephemeral' : 'local-json') });
+});
+
+app.get('/api/config', async (req, res) => {
+  const state = await loadState();
+  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+  const baseUrl = `${proto}://${req.get('host')}`;
   res.json({
     updatedAt: state.updatedAt,
     gameModes: state.gameModes,
@@ -137,66 +294,88 @@ app.get('/api/config', (req, res) => {
   });
 });
 
-app.get('/api/files/:id', (req, res) => {
-  const state = loadState();
+app.get('/api/files/:id', async (req, res) => {
+  const state = await loadState();
   const patch = state.remotePatches.find((p) => p.id === req.params.id);
   if (!patch) {
     return res.status(404).json({ error: 'Patch file not found' });
   }
-  const filePath = path.join(UPLOADS_DIR, patch.storedFilename);
-  if (!fs.existsSync(filePath)) {
-    return res.status(404).json({ error: 'Stored file missing on disk' });
+  const bytes = await loadPatchBytes(patch.id, patch.storedFilename);
+  if (!bytes) {
+    return res.status(404).json({ error: 'Stored file missing' });
   }
+  res.setHeader('Content-Type', 'application/octet-stream');
   res.setHeader('Content-Disposition', `attachment; filename="${patch.targetFilename}"`);
-  res.sendFile(filePath);
+  res.send(bytes);
 });
 
-app.post('/api/key/heartbeat', (req, res) => {
+app.post('/api/key/heartbeat', async (req, res) => {
+  const ip = getClientIP(req);
+  if (!checkRateLimit(ip, 'heartbeat', 30, 60 * 1000)) {
+    return res.status(429).json({ error: 'Too many requests' });
+  }
+
+  // Verify client HMAC signature to block fake heartbeat spam
+  const ts = String(req.headers['x-cryptoric-ts'] || '');
+  const sig = String(req.headers['x-cryptoric-sig'] || '');
   const { key, expiresAt, hwid, iosVersion, device } = req.body || {};
-  if (!key || typeof key !== 'string') {
-    return res.status(400).json({ error: 'Missing key' });
+  if (!key || typeof key !== 'string' || key.length > 128) {
+    return res.status(400).json({ error: 'Invalid key' });
   }
   const trimmed = key.trim();
-  const state = loadState();
+  const expectedSig = crypto
+    .createHmac('sha256', APP_CLIENT_SECRET)
+    .update(`${trimmed}:${ts}`)
+    .digest('hex');
+
+  if (!ts || !sig || !safeEqualString(sig.toLowerCase(), expectedSig.toLowerCase())) {
+    return res.status(403).json({ error: 'Invalid client signature' });
+  }
+
+  const state = await loadState();
   state.trackedKeys[trimmed] = {
     key: trimmed,
     expiresAt: expiresAt || state.trackedKeys[trimmed]?.expiresAt || null,
-    hwid: hwid || state.trackedKeys[trimmed]?.hwid || '',
-    iosVersion: iosVersion || state.trackedKeys[trimmed]?.iosVersion || '',
-    device: device || state.trackedKeys[trimmed]?.device || '',
+    hwid: String(hwid || state.trackedKeys[trimmed]?.hwid || '').slice(0, 80),
+    iosVersion: String(iosVersion || state.trackedKeys[trimmed]?.iosVersion || '').slice(0, 32),
+    device: String(device || state.trackedKeys[trimmed]?.device || '').slice(0, 64),
     status: 'active',
     lastSeen: new Date().toISOString()
   };
-  saveState(state);
+  await saveState(state);
   res.json({ ok: true });
 });
 
 // MARK: - Admin API
 
 app.post('/api/admin/login', (req, res) => {
+  const ip = getClientIP(req);
+  if (!checkRateLimit(ip, 'login', 8, 15 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Too many login attempts. Wait 15 minutes.' });
+  }
   const { password } = req.body || {};
-  if (password === ADMIN_PASSWORD) {
-    return res.json({ ok: true });
+  if (typeof password === 'string' && safeEqualString(password, ADMIN_PASSWORD)) {
+    return res.json({ ok: true, token: issueAdminToken(), storage: USE_KV ? 'vercel-kv' : (IS_VERCEL ? 'tmp-ephemeral' : 'local-json') });
   }
   res.status(401).json({ error: 'Invalid password' });
 });
 
-app.put('/api/admin/game-mode/:mode', requireAdmin, (req, res) => {
+app.put('/api/admin/game-mode/:mode', requireAdmin, async (req, res) => {
   const mode = req.params.mode;
-  const state = loadState();
+  const state = await loadState();
   if (!state.gameModes[mode]) {
     return res.status(404).json({ error: 'Unknown game mode' });
   }
   const { locked, notice } = req.body || {};
   if (typeof locked === 'boolean') state.gameModes[mode].locked = locked;
-  if (typeof notice === 'string') state.gameModes[mode].notice = notice;
-  saveState(state);
+  if (typeof notice === 'string') state.gameModes[mode].notice = notice.slice(0, 120);
+  await saveState(state);
   res.json({ ok: true, gameMode: state.gameModes[mode] });
 });
 
-app.put('/api/admin/patch/:id', requireAdmin, (req, res) => {
+app.put('/api/admin/patch/:id', requireAdmin, async (req, res) => {
   const id = req.params.id;
-  const state = loadState();
+  const state = await loadState();
   const patch = state.patches[id];
   if (!patch) {
     return res.status(404).json({ error: 'Patch not found' });
@@ -204,13 +383,13 @@ app.put('/api/admin/patch/:id', requireAdmin, (req, res) => {
   const { locked, safety, notice } = req.body || {};
   if (typeof locked === 'boolean') patch.locked = locked;
   if (['safe', 'risky', 'banned'].includes(safety)) patch.safety = safety;
-  if (typeof notice === 'string') patch.notice = notice;
-  saveState(state);
+  if (typeof notice === 'string') patch.notice = notice.slice(0, 120);
+  await saveState(state);
   res.json({ ok: true, patch });
 });
 
-app.post('/api/admin/remote-patch', requireAdmin, upload.single('file'), (req, res) => {
-  if (!req.file) {
+app.post('/api/admin/remote-patch', requireAdmin, upload.single('file'), async (req, res) => {
+  if (!req.file || !req.file.buffer) {
     return res.status(400).json({ error: 'No file uploaded' });
   }
   const {
@@ -223,8 +402,7 @@ app.post('/api/admin/remote-patch', requireAdmin, upload.single('file'), (req, r
     notice = ''
   } = req.body || {};
 
-  if (!title || !['normal', 'max', 'india'].includes(gameMode)) {
-    fs.unlinkSync(req.file.path);
+  if (!title || typeof title !== 'string' || !title.trim() || !['normal', 'max', 'india'].includes(gameMode)) {
     return res.status(400).json({ error: 'Invalid title or gameMode' });
   }
 
@@ -234,35 +412,45 @@ app.post('/api/admin/remote-patch', requireAdmin, upload.single('file'), (req, r
     india:  'Documents/contentcache/Compulsory/ios/gameassetbundles/avatar/assetindexer.dPZCmLmuumo4oaLW5H6oNbHz1EI~3D'
   };
 
-  const resolvedPath = (targetRelativePath && targetRelativePath.trim()) || defaultPaths[gameMode];
+  const resolvedPath = targetRelativePath && targetRelativePath.trim()
+    ? sanitizeRelativePath(targetRelativePath)
+    : defaultPaths[gameMode];
+
+  if (!resolvedPath) {
+    return res.status(400).json({ error: 'Invalid targetRelativePath' });
+  }
+
   const targetFilename = path.basename(resolvedPath);
   const id = crypto.randomUUID();
+  const storedFilename = `${id}.bin`;
 
-  const state = loadState();
+  await savePatchBytes(id, req.file.buffer);
+
+  const state = await loadState();
   const entry = {
     id,
     gameMode,
-    title: title.trim(),
+    title: title.trim().slice(0, 60),
     targetRelativePath: resolvedPath,
     targetFilename,
-    storedFilename: req.file.filename,
-    originalFilename: req.file.originalname,
+    storedFilename,
+    originalFilename: String(req.file.originalname || 'patch.bin').slice(0, 120),
     byteCount: req.file.size,
     locked: false,
     safety: ['safe', 'risky', 'banned'].includes(safety) ? safety : 'safe',
     hasAntenna: hasAntenna === 'true' || hasAntenna === true,
-    iconName: iconName || 'bolt.fill',
-    notice: notice || '',
+    iconName: String(iconName || 'bolt.fill').slice(0, 48),
+    notice: String(notice || '').slice(0, 120),
     createdAt: new Date().toISOString()
   };
 
   state.remotePatches.push(entry);
-  saveState(state);
+  await saveState(state);
   res.json({ ok: true, remotePatch: entry });
 });
 
-app.put('/api/admin/remote-patch/:id', requireAdmin, (req, res) => {
-  const state = loadState();
+app.put('/api/admin/remote-patch/:id', requireAdmin, async (req, res) => {
+  const state = await loadState();
   const patch = state.remotePatches.find((p) => p.id === req.params.id);
   if (!patch) {
     return res.status(404).json({ error: 'Remote patch not found' });
@@ -270,29 +458,26 @@ app.put('/api/admin/remote-patch/:id', requireAdmin, (req, res) => {
   const { locked, safety, notice, title } = req.body || {};
   if (typeof locked === 'boolean') patch.locked = locked;
   if (['safe', 'risky', 'banned'].includes(safety)) patch.safety = safety;
-  if (typeof notice === 'string') patch.notice = notice;
-  if (typeof title === 'string' && title.trim()) patch.title = title.trim();
-  saveState(state);
+  if (typeof notice === 'string') patch.notice = notice.slice(0, 120);
+  if (typeof title === 'string' && title.trim()) patch.title = title.trim().slice(0, 60);
+  await saveState(state);
   res.json({ ok: true, remotePatch: patch });
 });
 
-app.delete('/api/admin/remote-patch/:id', requireAdmin, (req, res) => {
-  const state = loadState();
+app.delete('/api/admin/remote-patch/:id', requireAdmin, async (req, res) => {
+  const state = await loadState();
   const idx = state.remotePatches.findIndex((p) => p.id === req.params.id);
   if (idx === -1) {
     return res.status(404).json({ error: 'Remote patch not found' });
   }
   const [removed] = state.remotePatches.splice(idx, 1);
-  const filePath = path.join(UPLOADS_DIR, removed.storedFilename);
-  if (fs.existsSync(filePath)) {
-    fs.unlinkSync(filePath);
-  }
-  saveState(state);
+  await deletePatchBytes(removed.id, removed.storedFilename);
+  await saveState(state);
   res.json({ ok: true });
 });
 
-app.get('/api/admin/keys', requireAdmin, (req, res) => {
-  const state = loadState();
+app.get('/api/admin/keys', requireAdmin, async (req, res) => {
+  const state = await loadState();
   const list = Object.values(state.trackedKeys).sort((a, b) =>
     (b.lastSeen || '').localeCompare(a.lastSeen || '')
   );
@@ -301,7 +486,7 @@ app.get('/api/admin/keys', requireAdmin, (req, res) => {
 
 app.post('/api/admin/keys/verify', requireAdmin, async (req, res) => {
   const { key, hwid = 'ADMIN-PANEL-CHECK' } = req.body || {};
-  if (!key || !key.trim()) {
+  if (!key || typeof key !== 'string' || !key.trim()) {
     return res.status(400).json({ error: 'Key is required' });
   }
   const trimmed = key.trim();
@@ -327,7 +512,7 @@ app.post('/api/admin/keys/verify', requireAdmin, async (req, res) => {
     const expiresRaw = json.expires || json.expiry || json.info?.subscriptions?.[0]?.expiry || null;
     const expiresAt = parseExpiration(expiresRaw);
 
-    const state = loadState();
+    const state = await loadState();
     state.trackedKeys[trimmed] = {
       key: trimmed,
       expiresAt,
@@ -338,21 +523,25 @@ app.post('/api/admin/keys/verify', requireAdmin, async (req, res) => {
       message: json.message || (success ? 'Valid' : 'Invalid / Expired'),
       lastSeen: new Date().toISOString()
     };
-    saveState(state);
+    await saveState(state);
 
-    res.json({ ok: true, keyInfo: state.trackedKeys[trimmed], raw: json });
+    res.json({ ok: true, keyInfo: state.trackedKeys[trimmed] });
   } catch (err) {
     res.status(502).json({ error: `CryptoricAuth check failed: ${err.message}` });
   }
 });
 
-app.delete('/api/admin/keys/:key', requireAdmin, (req, res) => {
-  const state = loadState();
+app.delete('/api/admin/keys/:key', requireAdmin, async (req, res) => {
+  const state = await loadState();
   delete state.trackedKeys[req.params.key];
-  saveState(state);
+  await saveState(state);
   res.json({ ok: true });
 });
 
-app.listen(PORT, () => {
-  console.log(`Cryptoric Control Panel running on http://localhost:${PORT}`);
-});
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`Cryptoric Control Panel running on http://localhost:${PORT}`);
+  });
+}
+
+module.exports = app;

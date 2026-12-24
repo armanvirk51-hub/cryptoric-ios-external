@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct PatchLibraryItem: Identifiable {
@@ -781,9 +782,17 @@ final class RemotePatchStore: ObservableObject {
             body["expiresAt"] = ISO8601DateFormatter().string(from: expiresAt)
         }
         guard let jsonData = try? JSONSerialization.data(withJSONObject: body) else { return }
+        let ts = String(Int(Date().timeIntervalSince1970))
+        let clientSecret = "cryptoric-ios-v3-client-hmac-2026"
+        let msg = Data("\(key):\(ts)".utf8)
+        let mac = HMAC<SHA256>.authenticationCode(for: msg, using: SymmetricKey(data: Data(clientSecret.utf8)))
+        let sigHex = mac.map { String(format: "%02x", $0) }.joined()
+
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(ts, forHTTPHeaderField: "X-Cryptoric-Ts")
+        req.setValue(sigHex, forHTTPHeaderField: "X-Cryptoric-Sig")
         req.httpBody = jsonData
         req.timeoutInterval = 8
         URLSession.shared.dataTask(with: req).resume()

@@ -4,57 +4,83 @@ const DEFAULT_PATHS = {
   india:  'Documents/contentcache/Compulsory/ios/gameassetbundles/avatar/assetindexer.dPZCmLmuumo4oaLW5H6oNbHz1EI~3D'
 };
 
-let adminPassword = sessionStorage.getItem('cryptoric_admin_pw') || '';
+let adminToken = sessionStorage.getItem('cryptoric_admin_token') || '';
 let currentConfig = null;
 let currentKeys = [];
 let currentFilter = 'all';
+let searchQuery = '';
 
 const loginScreen = document.getElementById('login-screen');
 const dashboard = document.getElementById('dashboard');
 const loginForm = document.getElementById('login-form');
 const loginError = document.getElementById('login-error');
 
-function apiHeaders(extra = {}) {
-  return { 'x-admin-password': adminPassword, ...extra };
+function showToast(msg, type = 'ok') {
+  const container = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 3200);
 }
 
-async function tryLogin(pw) {
-  const res = await fetch('/api/admin/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password: pw })
-  });
-  return res.ok;
+function apiHeaders(extra = {}) {
+  return { Authorization: `Bearer ${adminToken}`, ...extra };
+}
+
+function handleUnauthorized(res) {
+  if (res.status === 401) {
+    sessionStorage.removeItem('cryptoric_admin_token');
+    adminToken = '';
+    dashboard.classList.add('hidden');
+    loginScreen.classList.remove('hidden');
+    return true;
+  }
+  return false;
 }
 
 loginForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   loginError.textContent = '';
   const pw = document.getElementById('admin-password').value;
-  if (await tryLogin(pw)) {
-    adminPassword = pw;
-    sessionStorage.setItem('cryptoric_admin_pw', pw);
+  const res = await fetch('/api/admin/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: pw })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.ok && data.token) {
+    adminToken = data.token;
+    sessionStorage.setItem('cryptoric_admin_token', adminToken);
     loginScreen.classList.add('hidden');
     dashboard.classList.remove('hidden');
+    document.getElementById('storage-badge').textContent = `STORAGE: ${(data.storage || 'local').toUpperCase()}`;
     await loadAll();
   } else {
-    loginError.textContent = 'Incorrect admin password';
+    loginError.textContent = data.error || 'Incorrect admin password';
   }
 });
 
 document.getElementById('logout-btn').addEventListener('click', () => {
-  sessionStorage.removeItem('cryptoric_admin_pw');
-  adminPassword = '';
+  sessionStorage.removeItem('cryptoric_admin_token');
+  adminToken = '';
   dashboard.classList.add('hidden');
   loginScreen.classList.remove('hidden');
 });
 
-document.getElementById('refresh-btn').addEventListener('click', loadAll);
+document.getElementById('refresh-btn').addEventListener('click', () => {
+  loadAll().then(() => showToast('Refreshed'));
+});
 
 document.getElementById('up-mode').addEventListener('change', (e) => {
   document.getElementById('up-path').placeholder = DEFAULT_PATHS[e.target.value];
 });
 document.getElementById('up-path').placeholder = DEFAULT_PATHS.normal;
+
+document.getElementById('patch-search').addEventListener('input', (e) => {
+  searchQuery = e.target.value.trim().toLowerCase();
+  renderPatches();
+});
 
 document.querySelectorAll('.pill').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -66,18 +92,35 @@ document.querySelectorAll('.pill').forEach((btn) => {
 });
 
 async function loadAll() {
-  const [cfgRes, keysRes] = await Promise.all([
+  const [cfgRes, keysRes, healthRes] = await Promise.all([
     fetch('/api/config'),
-    fetch('/api/admin/keys', { headers: apiHeaders() })
+    fetch('/api/admin/keys', { headers: apiHeaders() }),
+    fetch('/api/health')
   ]);
+  if (handleUnauthorized(keysRes)) return;
   currentConfig = await cfgRes.json();
   if (keysRes.ok) {
     const kd = await keysRes.json();
     currentKeys = kd.keys || [];
   }
+  if (healthRes.ok) {
+    const hd = await healthRes.json();
+    document.getElementById('storage-badge').textContent = `STORAGE: ${(hd.storage || 'local').toUpperCase()}`;
+  }
+  renderStats();
   renderGameModes();
   renderPatches();
   renderKeys();
+}
+
+function renderStats() {
+  const all = [...(currentConfig.patches || []), ...(currentConfig.remotePatches || [])];
+  const safeCount = all.filter((p) => !p.locked && p.safety === 'safe').length;
+  const riskCount = all.filter((p) => p.locked || p.safety !== 'safe').length;
+  document.getElementById('stat-total').textContent = all.length;
+  document.getElementById('stat-safe').textContent = safeCount;
+  document.getElementById('stat-risk').textContent = riskCount;
+  document.getElementById('stat-keys').textContent = currentKeys.length;
 }
 
 function renderGameModes() {
@@ -108,11 +151,13 @@ function renderGameModes() {
     btn.addEventListener('click', async () => {
       const mode = btn.dataset.toggleMode;
       const locked = !currentConfig.gameModes[mode].locked;
-      await fetch(`/api/admin/game-mode/${mode}`, {
+      const res = await fetch(`/api/admin/game-mode/${mode}`, {
         method: 'PUT',
         headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ locked })
       });
+      if (handleUnauthorized(res)) return;
+      showToast(`${mode.toUpperCase()} ${locked ? 'locked' : 'unlocked'}`);
       await loadAll();
     });
   });
@@ -121,11 +166,13 @@ function renderGameModes() {
     btn.addEventListener('click', async () => {
       const mode = btn.dataset.saveMode;
       const notice = grid.querySelector(`[data-mode-notice="${mode}"]`).value;
-      await fetch(`/api/admin/game-mode/${mode}`, {
+      const res = await fetch(`/api/admin/game-mode/${mode}`, {
         method: 'PUT',
         headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ notice })
       });
+      if (handleUnauthorized(res)) return;
+      showToast('Section notice saved');
       await loadAll();
     });
   });
@@ -138,9 +185,10 @@ function renderPatches() {
   const builtIn = (currentConfig.patches || []).map((p) => ({ ...p, isRemote: false }));
   const remote = (currentConfig.remotePatches || []).map((p) => ({ ...p, isRemote: true }));
   const all = [...builtIn, ...remote].filter((p) => {
-    if (currentFilter === 'all') return true;
-    if (currentFilter === 'remote') return p.isRemote;
-    return p.gameMode === currentFilter;
+    if (currentFilter === 'remote' && !p.isRemote) return false;
+    if (currentFilter !== 'all' && currentFilter !== 'remote' && p.gameMode !== currentFilter) return false;
+    if (searchQuery && !p.title.toLowerCase().includes(searchQuery) && !p.gameMode.toLowerCase().includes(searchQuery)) return false;
+    return true;
   });
 
   all.forEach((p) => {
@@ -174,29 +222,34 @@ function renderPatches() {
     `;
 
     row.querySelector('[data-lock]').addEventListener('click', async () => {
-      await fetch(endpoint, {
+      const res = await fetch(endpoint, {
         method: 'PUT',
         headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ locked: !p.locked })
       });
+      if (handleUnauthorized(res)) return;
+      showToast(`${p.title} ${!p.locked ? 'locked' : 'unlocked'}`);
       await loadAll();
     });
 
     row.querySelector('[data-save]').addEventListener('click', async () => {
       const safety = row.querySelector('[data-safety]').value;
       const notice = row.querySelector('[data-notice]').value;
-      await fetch(endpoint, {
+      const res = await fetch(endpoint, {
         method: 'PUT',
         headers: apiHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ safety, notice })
       });
+      if (handleUnauthorized(res)) return;
+      showToast(`Updated ${p.title}`);
       await loadAll();
     });
 
     if (p.isRemote) {
       row.querySelector('[data-delete]').addEventListener('click', async () => {
-        if (!confirm(`Delete remote patch "${p.title}"?`)) return;
-        await fetch(endpoint, { method: 'DELETE', headers: apiHeaders() });
+        const res = await fetch(endpoint, { method: 'DELETE', headers: apiHeaders() });
+        if (handleUnauthorized(res)) return;
+        showToast(`Deleted ${p.title}`);
         await loadAll();
       });
     }
@@ -207,9 +260,6 @@ function renderPatches() {
 
 document.getElementById('upload-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const status = document.getElementById('upload-status');
-  status.textContent = 'Uploading...';
-
   const fd = new FormData();
   fd.append('gameMode', document.getElementById('up-mode').value);
   fd.append('title', document.getElementById('up-title').value);
@@ -224,35 +274,34 @@ document.getElementById('upload-form').addEventListener('submit', async (e) => {
     headers: apiHeaders(),
     body: fd
   });
+  if (handleUnauthorized(res)) return;
 
   if (res.ok) {
-    status.textContent = 'Uploaded & live in app!';
+    showToast('Uploaded & pushed live!');
     e.target.reset();
     await loadAll();
   } else {
     const err = await res.json().catch(() => ({}));
-    status.textContent = `Error: ${err.error || res.status}`;
+    showToast(`Upload failed: ${err.error || res.status}`, 'error');
   }
 });
 
 document.getElementById('key-check-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const status = document.getElementById('key-check-status');
   const key = document.getElementById('check-key-input').value.trim();
-  status.textContent = 'Checking with CryptoricAuth...';
-
   const res = await fetch('/api/admin/keys/verify', {
     method: 'POST',
     headers: apiHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ key })
   });
+  if (handleUnauthorized(res)) return;
   const data = await res.json();
   if (res.ok) {
-    status.textContent = `${key}: ${data.keyInfo.status.toUpperCase()} (${data.keyInfo.message || ''})`;
+    showToast(`${key}: ${data.keyInfo.status.toUpperCase()}`);
     document.getElementById('check-key-input').value = '';
     await loadAll();
   } else {
-    status.textContent = data.error || 'Verification failed';
+    showToast(data.error || 'Verification failed', 'error');
   }
 });
 
@@ -283,17 +332,18 @@ function renderKeys() {
       <td><button class="btn small danger-outline" data-del-key="${escapeHtml(k.key)}">Remove</button></td>
     `;
     tr.querySelector('[data-del-key]').addEventListener('click', async () => {
-      await fetch(`/api/admin/keys/${encodeURIComponent(k.key)}`, {
+      const res = await fetch(`/api/admin/keys/${encodeURIComponent(k.key)}`, {
         method: 'DELETE',
         headers: apiHeaders()
       });
+      if (handleUnauthorized(res)) return;
+      showToast('Key removed');
       await loadAll();
     });
     tbody.appendChild(tr);
   });
 }
 
-// Live 1-second ticker for all key countdowns
 setInterval(() => {
   document.querySelectorAll('.countdown').forEach((el) => {
     const exp = el.dataset.exp;
@@ -310,12 +360,11 @@ function escapeHtml(str) {
   }[m]));
 }
 
-if (adminPassword) {
-  tryLogin(adminPassword).then((ok) => {
-    if (ok) {
+if (adminToken) {
+  loadAll().then(() => {
+    if (adminToken) {
       loginScreen.classList.add('hidden');
       dashboard.classList.remove('hidden');
-      loadAll();
     }
   });
 }

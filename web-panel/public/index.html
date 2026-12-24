@@ -3,17 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cryptoric External — Control Panel</title>
+  <title>Cryptoric VIP — Control Center</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <div id="toast-container" class="toast-container"></div>
+
   <div id="login-screen" class="login-overlay">
     <div class="login-card">
-      <div class="brand-badge">CRYPTORIC VIP</div>
-      <h1>Control Panel</h1>
-      <p class="muted">Sign in to manage patches, safety status, remote files &amp; KeyAuth keys.</p>
+      <div class="brand-pill"><span class="dot"></span> CRYPTORIC VIP</div>
+      <h1>Control Center</h1>
+      <p class="muted">Manage patch locks, safety badges, live file delivery, and KeyAuth timers.</p>
       <form id="login-form">
-        <input type="password" id="admin-password" placeholder="Admin Password" required autocomplete="current-password" />
+        <input type="password" id="admin-password" placeholder="Enter Admin Password" required autocomplete="current-password" />
         <button type="submit" class="btn primary full">Unlock Dashboard</button>
         <p id="login-error" class="error-text"></p>
       </form>
@@ -23,23 +25,43 @@
   <div id="dashboard" class="container hidden">
     <header class="topbar">
       <div>
-        <div class="brand-row">
-          <span class="dot"></span>
-          <span class="brand-badge">CRYPTORIC EXTERNAL • LIVE CONTROL</span>
-        </div>
-        <h1>Patch &amp; KeyAuth Manager</h1>
+        <div class="brand-pill"><span class="dot"></span> CRYPTORIC EXTERNAL • V3.1 VIP</div>
+        <h1>Patch &amp; KeyAuth Control Center</h1>
       </div>
       <div class="topbar-actions">
+        <span id="storage-badge" class="badge remote">STORAGE: ...</span>
         <button id="refresh-btn" class="btn ghost">Refresh</button>
         <button id="logout-btn" class="btn danger-outline">Lock Panel</button>
       </div>
     </header>
 
+    <!-- Live Stats Bar -->
+    <section class="stats-grid">
+      <div class="stat-card">
+        <span class="stat-label">Total Patches</span>
+        <strong id="stat-total" class="stat-value">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Safe &amp; Active</span>
+        <strong id="stat-safe" class="stat-value green">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Locked / Ban Risk</span>
+        <strong id="stat-risk" class="stat-value orange">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Tracked Keys</span>
+        <strong id="stat-keys" class="stat-value accent">0</strong>
+      </div>
+    </section>
+
     <!-- Game Mode Locks -->
     <section class="panel">
       <div class="panel-header">
-        <h2>Game Sections</h2>
-        <span class="muted small">Lock or unlock entire game tabs in the IPA</span>
+        <div>
+          <h2>Game Sections</h2>
+          <span class="muted small">Lock or unlock entire game tabs in the IPA instantly</span>
+        </div>
       </div>
       <div id="game-modes-grid" class="modes-grid"></div>
     </section>
@@ -47,8 +69,10 @@
     <!-- Upload New Remote Patch -->
     <section class="panel">
       <div class="panel-header">
-        <h2>Add New Patch File (No IPA Update Needed)</h2>
-        <span class="muted small">Upload raw UnityFS / .xz / .3105 files directly to the app</span>
+        <div>
+          <h2>Push New Patch File (No IPA Update Needed)</h2>
+          <span class="muted small">Upload raw UnityFS / .xz / .3105 files — appears immediately inside the IPA</span>
+        </div>
       </div>
       <form id="upload-form" class="upload-grid">
         <div class="field">
@@ -76,11 +100,11 @@
           <input type="text" id="up-notice" placeholder="e.g. Safe for Rank" />
         </div>
         <div class="field span-2">
-          <label>Target Relative Path inside Game Container (leave default for avatar file)</label>
+          <label>Target Relative Path inside Game Container (auto-filled for avatar file)</label>
           <input type="text" id="up-path" placeholder="Auto-filled based on game section" />
         </div>
         <div class="field">
-          <label>Patch File</label>
+          <label>Patch File (max 10 MB)</label>
           <input type="file" id="up-file" required />
         </div>
         <div class="field checkbox-field">
@@ -91,18 +115,23 @@
           <button type="submit" class="btn primary">Upload &amp; Push Live</button>
         </div>
       </form>
-      <p id="upload-status" class="status-msg"></p>
     </section>
 
     <!-- All Patches -->
     <section class="panel">
       <div class="panel-header">
-        <h2>All Patches &amp; Safety Status</h2>
-        <div class="filter-pills">
-          <button class="pill active" data-filter="all">All</button>
-          <button class="pill" data-filter="normal">FF Normal</button>
-          <button class="pill" data-filter="max">FF Max</button>
-          <button class="pill" data-filter="remote">Remote Uploaded</button>
+        <div>
+          <h2>All Patches &amp; Safety Status</h2>
+          <span class="muted small">Control lock state, safety badge, and warning notice per button</span>
+        </div>
+        <div class="patch-toolbar">
+          <input type="search" id="patch-search" placeholder="Search patches..." />
+          <div class="filter-pills">
+            <button class="pill active" data-filter="all">All</button>
+            <button class="pill" data-filter="normal">FF Normal</button>
+            <button class="pill" data-filter="max">FF Max</button>
+            <button class="pill" data-filter="remote">Remote</button>
+          </div>
         </div>
       </div>
       <div id="patches-list" class="patches-list"></div>
@@ -111,14 +140,15 @@
     <!-- KeyAuth Live Monitor -->
     <section class="panel">
       <div class="panel-header">
-        <h2>CryptoricAuth Live Keys</h2>
-        <span class="muted small">Connected to cryptoricauth.alwaysdata.net (Owner 47 • ios external)</span>
+        <div>
+          <h2>CryptoricAuth Live Keys</h2>
+          <span class="muted small">Connected to cryptoricauth.alwaysdata.net • Live 1s countdown</span>
+        </div>
       </div>
       <form id="key-check-form" class="key-check-bar">
         <input type="text" id="check-key-input" placeholder="Paste license key to verify & track live countdown..." required />
         <button type="submit" class="btn primary">Verify &amp; Track Key</button>
       </form>
-      <p id="key-check-status" class="status-msg"></p>
       <div class="table-wrap">
         <table>
           <thead>
