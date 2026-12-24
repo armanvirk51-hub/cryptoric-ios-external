@@ -16,7 +16,9 @@ struct ContentView: View {
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     // FF NORMAL states (XenonZa Avatar Patches)
     @State private var activeNormalPatch: NormalAvatarPatch? = nil
-    // FF INDIA / FF MAX states (Locked)
+    // FF MAX states (New Avatar Patches)
+    @State private var activeFFMaxPatch: FFMaxAvatarPatch? = nil
+    // FF INDIA states (Locked)
     @State private var indiaModMenuEnabled = false
     @State private var maxAimNheTamEnabled = false
     @StateObject private var streamerManager = StreamerProofManager.shared
@@ -32,7 +34,7 @@ struct ContentView: View {
             case .max:    return "freefiremax"
             }
         }
-        var isLocked: Bool { self != .normal }
+        var isLocked: Bool { self == .india }
         var iconName: String {
             switch self {
             case .normal: return "flame.fill"
@@ -382,11 +384,32 @@ struct ContentView: View {
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
             } else {
-                lockedPatchCard(
-                    name: "Aim Head",
-                    target: "FREE FIRE • MAX",
-                    icon: "viewfinder"
-                )
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 12),
+                        GridItem(.flexible(), spacing: 12)
+                    ],
+                    spacing: 12
+                ) {
+                    ForEach(FFMaxAvatarPatch.allCases) { patch in
+                        PatchOptionCard(
+                            name: patch.title,
+                            target: patch.hasAntenna ? "FF MAX • ANTENNA" : "FF MAX • AVATAR",
+                            iconName: patch.iconName,
+                            isEnabled: Binding(
+                                get: { activeFFMaxPatch == patch },
+                                set: { _ in }
+                            ),
+                            isBusy: patchOperationBusy,
+                            isLocked: false,
+                            activeColor: patch.hasAntenna
+                                ? Color(red: 0.94, green: 0.28, blue: 0.28)
+                                : AppTheme.activeGreen
+                        ) {
+                            toggleFFMaxAvatarPatch(patch)
+                        }
+                    }
+                }
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
 
@@ -498,7 +521,7 @@ struct ContentView: View {
             HStack(spacing: 10) {
                 clayLaunchButton(title: "FF NORMAL", subtitle: "Free Fire", icon: "flame.fill", scheme: "freefireth", isLocked: false)
                 clayLaunchButton(title: "FF INDIA", subtitle: "Locked", icon: "flag.fill", scheme: "freefireind", isLocked: true)
-                clayLaunchButton(title: "FF MAX", subtitle: "Locked", icon: "bolt.shield.fill", scheme: "freefiremax", isLocked: true)
+                clayLaunchButton(title: "FF MAX", subtitle: "Free Fire MAX", icon: "bolt.shield.fill", scheme: "freefiremax", isLocked: false)
             }
 
             Button {
@@ -658,13 +681,16 @@ struct ContentView: View {
             let activeNormal   = NormalAvatarPatch.allCases.first {
                 DevicePatchService.latestReceipt(projectID: $0.projectID) != nil
             }
+            let activeFFMax    = FFMaxAvatarPatch.allCases.first {
+                DevicePatchService.latestReceipt(projectID: $0.projectID) != nil
+            }
             let i_modMenu      = self.isPatchActive("Fluorite menu IN.3105", forGame: .india)
-            let m_aimNheTam    = self.isPatchActive("AIM NHE TAM FFMAX.3105", forGame: .max)
 
             DispatchQueue.main.async {
                 self.activeNormalPatch   = activeNormal
+                self.activeFFMaxPatch    = activeFFMax
                 self.indiaModMenuEnabled = i_modMenu
-                self.maxAimNheTamEnabled = m_aimNheTam
+                self.maxAimNheTamEnabled = (activeFFMax != nil)
             }
         }
     }
@@ -672,8 +698,7 @@ struct ContentView: View {
     /// Restores (removes) all applied patches when the license is inactive/expired.
     private func restoreAllPatches() {
         let packages = [
-            "Fluorite menu IN.3105",
-            "AIM NHE TAM FFMAX.3105"
+            "Fluorite menu IN.3105"
         ]
         DispatchQueue.global(qos: .background).async {
             let hasActiveNormal = NormalAvatarPatch.allCases.contains {
@@ -682,6 +707,11 @@ struct ContentView: View {
             if hasActiveNormal {
                 try? DevicePatchService.restoreNormalAvatarToOriginal()
             }
+            for ffmaxPatch in FFMaxAvatarPatch.allCases {
+                if DevicePatchService.latestReceipt(projectID: ffmaxPatch.projectID) != nil {
+                    try? DevicePatchService.restoreAll(projectID: ffmaxPatch.projectID)
+                }
+            }
             for pkg in packages {
                 if let item = self.findPatchItem(for: pkg),
                    DevicePatchService.latestReceipt(projectID: item.id) != nil {
@@ -689,12 +719,11 @@ struct ContentView: View {
                 }
                 let gameKey = "patch_active_\(GameMode.india.rawValue)_" + pkg
                 UserDefaults.standard.set(false, forKey: gameKey)
-                let maxKey = "patch_active_\(GameMode.max.rawValue)_" + pkg
-                UserDefaults.standard.set(false, forKey: maxKey)
                 UserDefaults.standard.set(false, forKey: "patch_active_" + pkg)
             }
             DispatchQueue.main.async {
                 self.activeNormalPatch   = nil
+                self.activeFFMaxPatch    = nil
                 self.indiaModMenuEnabled = false
                 self.maxAimNheTamEnabled = false
                 self.patchMessage        = "LICENSE INACTIVE — ALL PATCHES REMOVED"
@@ -715,49 +744,23 @@ struct ContentView: View {
 
         let targetFilename: String
         let b64: String
-        if clean.contains("fluorite") || clean.contains("india") || clean.contains("fluorite menu in") {
-            // FF India patch — load from file, password handled in decode
-            targetFilename = "Fluorite menu IN.3105"
-            b64 = ""
-        } else if clean.contains("aim body hs") {
-            targetFilename = "AIM BODY HS FFMAX.3105"
-            b64 = PatchProjectLibrary.embeddedAimBodyHsFFMaxBase64
-        } else if clean.contains("aim chets hs ffmax") {
-            targetFilename = "AIM CHETS HS FFMAX.3105"
-            b64 = PatchProjectLibrary.embeddedAimChetsHsFFMaxBase64
-        } else if clean.contains("aim neck hs") {
-            targetFilename = "AIM NECK HS FFMAX.3105"
-            b64 = PatchProjectLibrary.embeddedAimNeckHsFFMaxBase64
-        } else if clean.contains("aim nhe tam ffmax") {
-            targetFilename = "AIM NHE TAM FFMAX.3105"
-            b64 = PatchProjectLibrary.embeddedAimNheTamFFMaxBase64
-        } else if clean.contains("aim chets hs ffth") {
-            targetFilename = "AIM CHETS HS FFTH.3105"
-            b64 = PatchProjectLibrary.embeddedAimChetsHsFFNormBase64
-        } else if clean.contains("aim nhe tam ffth") {
-            targetFilename = "AIM NHE TAM FFTH.3105"
-            b64 = PatchProjectLibrary.embeddedAimNheTamFFNormBase64
+        if clean.contains("drag+antina") || clean.contains("drag+antenna") {
+            targetFilename = "DRAG+ANTINA.3105"
+            b64 = PatchProjectLibrary.embeddedFFMaxDragAntennaBase64
         } else if clean.contains("drag") {
-            targetFilename = "DRAGM.3105"
-            b64 = PatchProjectLibrary.embeddedDragMBase64
-        } else if clean.contains("body") || clean.contains("obb") {
-            targetFilename = "AIM BODY.3105"
-            b64 = PatchProjectLibrary.embeddedAimBodyBase64
+            targetFilename = "Ffmax drag.3105"
+            b64 = PatchProjectLibrary.embeddedFFMaxDragBase64
+        } else if clean.contains("neck") {
+            targetFilename = "NECK.3105"
+            b64 = PatchProjectLibrary.embeddedFFMaxNeckAntennaBase64
+        } else if clean.contains("body") {
+            targetFilename = "Ffmax body anten.3105"
+            b64 = PatchProjectLibrary.embeddedFFMaxBodyAntennaBase64
         } else if clean.contains("magic") {
-            targetFilename = "MAGICM.3105"
-            b64 = PatchProjectLibrary.embeddedMagicMBase64
-        } else if clean.contains("cryptoric") {
-            targetFilename = "Cryptoric Aim.3105"
-            b64 = PatchProjectLibrary.embeddedCryptoricAimBase64
-        } else if clean.contains("ffm") && (clean.contains("mode") || clean.contains("mod")) {
-            targetFilename = "MODE MENU FFM.3105"
-            b64 = PatchProjectLibrary.embeddedModeMenuFFMBase64
-        } else if clean.contains("mode") || clean.contains("mod") {
-            targetFilename = "MODE MENU.3105"
-            b64 = PatchProjectLibrary.embeddedModeMenuBase64
+            targetFilename = "MAGIC.3105"
+            b64 = PatchProjectLibrary.embeddedFFMaxMagicAntennaBase64
         } else {
-            targetFilename = "AIM+Ashok.3105"
-            b64 = PatchProjectLibrary.embeddedAimAshokBase64
+            return nil
         }
 
         if let root = try? PatchProjectLibrary.packageRootURL() {
@@ -1034,6 +1037,59 @@ struct ContentView: View {
                     PatchAudioFeedback.bypassActivated()
                 case .restored:
                     self.activeNormalPatch = nil
+                    self.patchMessage = "Restore Successful — \(patch.title)"
+                    PatchAudioFeedback.originalRestored()
+                case .unavailable(let message):
+                    self.patchMessage = message
+                }
+                self.patchOperationBusy = false
+                self.syncPatchStates()
+            }
+        }
+    }
+
+    private func toggleFFMaxAvatarPatch(_ patch: FFMaxAvatarPatch) {
+        guard !patchOperationBusy else { return }
+        patchOperationBusy = true
+        patchMessage = "PROCESSING..."
+
+        let wasEnabled = (activeFFMaxPatch == patch)
+        let exploitReady = appState.exploitStatus.isSuccess
+        let exploitRunning = appState.kernelExploitRunning
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result: PatchActionResult
+            do {
+                if wasEnabled {
+                    try DevicePatchService.restoreAll(projectID: patch.projectID)
+                    result = .restored
+                } else {
+                    _ = try DevicePatchService.applyFFMaxAvatarPatch(patch)
+                    result = .applied
+                }
+            } catch PatchPackageError.targetAppUnavailable {
+                let diag = ContainerStore.lastResolveDiagnostic
+                if exploitRunning {
+                    result = .unavailable("WAIT — Sandbox exploit still running, try again.")
+                } else if !diag.isEmpty && diag != "ok" {
+                    result = .unavailable("FAILED — \(diag)")
+                } else if !exploitReady {
+                    result = .unavailable("FAILED — Sandbox inactive on iOS \(AppInfo.osVersion) (\(AppInfo.osBuild)).")
+                } else {
+                    result = .unavailable("FAILED — Free Fire MAX container not found. Make sure the game is installed.")
+                }
+            } catch {
+                result = .unavailable("FAILED — \(error.localizedDescription)")
+            }
+
+            DispatchQueue.main.async {
+                switch result {
+                case .applied:
+                    self.activeFFMaxPatch = patch
+                    self.patchMessage = "Inject Successful — \(patch.title)"
+                    PatchAudioFeedback.bypassActivated()
+                case .restored:
+                    self.activeFFMaxPatch = nil
                     self.patchMessage = "Restore Successful — \(patch.title)"
                     PatchAudioFeedback.originalRestored()
                 case .unavailable(let message):

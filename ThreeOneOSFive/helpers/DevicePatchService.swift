@@ -53,6 +53,21 @@ enum DevicePatchService {
         }
     }
 
+    static func applyFFMaxAvatarPatch(_ patch: FFMaxAvatarPatch) throws -> PatchTransactionReceipt {
+        // Restore any other active FF MAX avatar patch first so the original
+        // game file backup is never overwritten by a previously applied mod.
+        for other in FFMaxAvatarPatch.allCases where other != patch {
+            if latestReceipt(projectID: other.projectID) != nil {
+                try restoreAll(projectID: other.projectID)
+            }
+        }
+
+        guard let project = patch.decodedProject() else {
+            throw PatchPackageError.invalidProject
+        }
+        return try apply(project: project, targetBundleID: FFMaxAvatarPatch.targetBundleID)
+    }
+
     static func apply(project: PatchProject, targetBundleID: String? = nil) throws -> PatchTransactionReceipt {
         let activeProject = targetBundleID != nil ? remapProject(project, to: targetBundleID!) : project
         let bundleIDs = orderedBundleIdentifiers(in: activeProject)

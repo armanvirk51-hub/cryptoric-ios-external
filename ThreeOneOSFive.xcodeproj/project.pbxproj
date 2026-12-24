@@ -71,14 +71,11 @@
 		3105K200 /* LicenseManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105K100; };
 		3105K201 /* LicenseActivationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105K101; };
 		3105A211 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3105A031; };
-		3105NEW01 /* DRAGM.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105NEW11; };
-		3105NEW02 /* AIM BODY.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105NEW12; };
-		3105NEW03 /* MAGICM.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105NEW13; };
-		3105NEW04 /* AIM+Ashok.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105NEW14; };
-		3105NEW05 /* Cryptoric Aim.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105NEW15; };
-		3105NEW06 /* MODE MENU.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105NEW16; };
-		3105NEW07 /* MODE MENU FFM.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105NEW17; };
-		3105NEW08 /* Fluorite menu IN.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105NEW18; };
+		3105NEW01 /* DRAG+ANTINA.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105NEW11; };
+		3105NEW02 /* MAGIC.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105NEW12; };
+		3105NEW03 /* NECK.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105NEW13; };
+		3105NEW04 /* Ffmax body anten.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105NEW14; };
+		3105NEW05 /* Ffmax drag.3105 in Resources */ = {isa = PBXBuildFile; fileRef = 3105NEW15; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -164,14 +161,11 @@
 		3105A122 /* vi */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = vi; path = vi.lproj/Localizable.strings; sourceTree = "<group>"; };
 		3105A123 /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/Localizable.strings; sourceTree = "<group>"; };
 		3105B123 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
-		3105NEW11 /* DRAGM.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "DRAGM.3105"; sourceTree = "<group>"; };
-		3105NEW12 /* AIM BODY.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "AIM BODY.3105"; sourceTree = "<group>"; };
-		3105NEW13 /* MAGICM.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "MAGICM.3105"; sourceTree = "<group>"; };
-		3105NEW14 /* AIM+Ashok.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "AIM+Ashok.3105"; sourceTree = "<group>"; };
-		3105NEW15 /* Cryptoric Aim.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Cryptoric Aim.3105"; sourceTree = "<group>"; };
-		3105NEW16 /* MODE MENU.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "MODE MENU.3105"; sourceTree = "<group>"; };
-		3105NEW17 /* MODE MENU FFM.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "MODE MENU FFM.3105"; sourceTree = "<group>"; };
-		3105NEW18 /* Fluorite menu IN.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Fluorite menu IN.3105"; sourceTree = "<group>"; };
+		3105NEW11 /* DRAG+ANTINA.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "DRAG+ANTINA.3105"; sourceTree = "<group>"; };
+		3105NEW12 /* MAGIC.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "MAGIC.3105"; sourceTree = "<group>"; };
+		3105NEW13 /* NECK.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "NECK.3105"; sourceTree = "<group>"; };
+		3105NEW14 /* Ffmax body anten.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Ffmax body anten.3105"; sourceTree = "<group>"; };
+		3105NEW15 /* Ffmax drag.3105 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Ffmax drag.3105"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -322,14 +316,11 @@
 		3105A407 /* Patches */ = {
 			isa = PBXGroup;
 			children = (
-				3105NEW11 /* DRAGM.3105 */,
-				3105NEW12 /* AIM BODY.3105 */,
-				3105NEW13 /* MAGICM.3105 */,
-				3105NEW14 /* AIM+Ashok.3105 */,
-				3105NEW15 /* Cryptoric Aim.3105 */,
-				3105NEW16 /* MODE MENU.3105 */,
-				3105NEW17 /* MODE MENU FFM.3105 */,
-				3105NEW18 /* Fluorite menu IN.3105 */,
+				3105NEW11 /* DRAG+ANTINA.3105 */,
+				3105NEW12 /* MAGIC.3105 */,
+				3105NEW13 /* NECK.3105 */,
+				3105NEW14 /* Ffmax body anten.3105 */,
+				3105NEW15 /* Ffmax drag.3105 */,
 			);
 			path = Patches;
 			sourceTree = "<group>";
@@ -389,14 +380,11 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				3105NEW01 /* DRAGM.3105 in Resources */,
-				3105NEW02 /* AIM BODY.3105 in Resources */,
-				3105NEW03 /* MAGICM.3105 in Resources */,
-				3105NEW04 /* AIM+Ashok.3105 in Resources */,
-				3105NEW05 /* Cryptoric Aim.3105 in Resources */,
-				3105NEW06 /* MODE MENU.3105 in Resources */,
-				3105NEW07 /* MODE MENU FFM.3105 in Resources */,
-				3105NEW08 /* Fluorite menu IN.3105 in Resources */,
+				3105NEW01 /* DRAG+ANTINA.3105 in Resources */,
+				3105NEW02 /* MAGIC.3105 in Resources */,
+				3105NEW03 /* NECK.3105 in Resources */,
+				3105NEW04 /* Ffmax body anten.3105 in Resources */,
+				3105NEW05 /* Ffmax drag.3105 in Resources */,
 				3105A211 /* Assets.xcassets in Resources */,
 				3105A228 /* Localizable.strings in Resources */,
 			);
