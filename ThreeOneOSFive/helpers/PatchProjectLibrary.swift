@@ -725,13 +725,13 @@ struct RemotePanelConfig: Codable {
 @MainActor
 final class RemotePatchStore: ObservableObject {
     static let shared = RemotePatchStore()
-    static let panelURLStorageKey = "cryptoric_panel_base_url"
-    static let defaultPanelURL = "https://cryptoric-panel.onrender.com"
+    nonisolated static let panelURLStorageKey = "cryptoric_panel_base_url"
+    nonisolated static let defaultPanelURL = "https://cryptoric-panel.onrender.com"
 
     @Published private(set) var config: RemotePanelConfig?
     @Published private(set) var isRefreshing = false
 
-    static var baseURL: String {
+    nonisolated static var baseURL: String {
         let saved = UserDefaults.standard.string(forKey: panelURLStorageKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let raw = saved.isEmpty ? defaultPanelURL : saved
