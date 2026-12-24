@@ -62,8 +62,13 @@ enum DevicePatchService {
             }
         }
 
-        guard let project = patch.decodedProject() else {
-            throw PatchPackageError.invalidProject
+        guard let containerPath = ContainerStore.resolveAppContainerPath(bundleID: FFMaxAvatarPatch.targetBundleID) else {
+            throw PatchPackageError.targetAppUnavailable(FFMaxAvatarPatch.targetBundleID)
+        }
+        let grantHandle = ContainerStore.grantContainerAccess(containerPath)
+        let project = patch.makeProject(containerPath: containerPath)
+        if grantHandle >= 0 {
+            bad_query_release(grantHandle)
         }
         return try apply(project: project, targetBundleID: FFMaxAvatarPatch.targetBundleID)
     }
