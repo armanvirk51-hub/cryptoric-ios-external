@@ -731,6 +731,8 @@ final class RemotePatchStore: ObservableObject {
 
     @Published private(set) var config: RemotePanelConfig?
     @Published private(set) var isRefreshing = false
+    @Published private(set) var lastSyncError: String?
+    @Published private(set) var lastSyncedAt: Date?
 
     nonisolated static var baseURL: String {
         let saved = UserDefaults.standard.string(forKey: panelURLStorageKey)?
@@ -748,13 +750,19 @@ final class RemotePatchStore: ObservableObject {
             var req = URLRequest(url: url)
             req.timeoutInterval = 10
             req.cachePolicy = .reloadIgnoringLocalCacheData
-            guard let (data, resp) = try? await URLSession.shared.data(for: req),
-                  let http = resp as? HTTPURLResponse,
-                  (200...299).contains(http.statusCode),
-                  let decoded = try? JSONDecoder().decode(RemotePanelConfig.self, from: data) else {
-                return
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                    self.lastSyncError = "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)"
+                    return
+                }
+                let decoded = try JSONDecoder().decode(RemotePanelConfig.self, from: data)
+                self.config = decoded
+                self.lastSyncError = nil
+                self.lastSyncedAt = Date()
+            } catch {
+                self.lastSyncError = error.localizedDescription
             }
-            self.config = decoded
         }
     }
 

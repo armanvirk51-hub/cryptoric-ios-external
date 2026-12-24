@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.english.rawValue
     @AppStorage("cryptoric_streamer_proof_enabled") private var streamerProofEnabled = false
     @AppStorage(RemotePatchStore.panelURLStorageKey) private var panelBaseURL = RemotePatchStore.defaultPanelURL
+    @StateObject private var remoteStore = RemotePatchStore.shared
     @State private var now = Date()
     @State private var copiedKey = false
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -144,8 +145,24 @@ struct SettingsView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
+                    HStack {
+                        Text("Status")
+                        Spacer()
+                        if remoteStore.isRefreshing {
+                            ProgressView().controlSize(.small)
+                        } else if remoteStore.config != nil {
+                            Text("CONNECTED (LIVE)")
+                                .font(.caption.bold())
+                                .foregroundStyle(.green)
+                        } else {
+                            Text(remoteStore.lastSyncError ?? "NOT CONNECTED")
+                                .font(.caption.bold())
+                                .foregroundStyle(.red)
+                                .lineLimit(1)
+                        }
+                    }
                     Button("Sync Patches Now") {
-                        RemotePatchStore.shared.refresh()
+                        remoteStore.refresh()
                     }
                 }
 

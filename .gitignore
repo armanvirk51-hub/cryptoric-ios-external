@@ -18,3 +18,8 @@ DerivedData/
 Thumbs.db
 *.zip
 
+# Web Panel
+web-panel/node_modules/
+web-panel/data/
+web-panel/uploads/
+

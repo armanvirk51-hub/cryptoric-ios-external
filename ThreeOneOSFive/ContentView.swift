@@ -75,7 +75,12 @@ struct ContentView: View {
             remoteStore.refresh()
             streamerManager.checkCaptureState()
         }
-        .onReceive(timer) { input in self.now = input }
+        .onReceive(timer) { input in
+            self.now = input
+            if Int(input.timeIntervalSince1970) % 10 == 0 {
+                remoteStore.refresh()
+            }
+        }
         .onChange(of: scenePhase) { phase in
             streamerManager.handleScenePhase(phase)
             guard phase == .active, !patchOperationBusy else { return }
@@ -350,10 +355,23 @@ struct ContentView: View {
                         .foregroundStyle(AppTheme.textPrimary)
                 }
                 Spacer()
-                Text("SELECT TO TOGGLE")
-                    .font(.system(size: 9, weight: .semibold, design: .default))
-                    .tracking(0.8)
-                    .foregroundStyle(AppTheme.textMuted)
+                Button {
+                    remoteStore.refresh()
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(remoteStore.config != nil ? AppTheme.activeGreen : Color.orange)
+                            .frame(width: 6, height: 6)
+                        Text(remoteStore.isRefreshing ? "SYNCING…" : (remoteStore.config != nil ? "LIVE" : "OFFLINE"))
+                            .font(.system(size: 9, weight: .bold, design: .default))
+                            .tracking(0.8)
+                            .foregroundStyle(remoteStore.config != nil ? AppTheme.activeGreen : Color.orange)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .claymorphicCapsuleDepression()
+                }
+                .buttonStyle(.plain)
             }
 
             // Game mode switcher
@@ -392,7 +410,7 @@ struct ContentView: View {
                             activeColor: patch.hasAntenna
                                 ? Color(red: 0.94, green: 0.48, blue: 0.18)
                                 : AppTheme.activeGreen,
-                            safety: remoteInfo?.safety,
+                            safety: remoteInfo?.safety ?? .safe,
                             safetyNotice: remoteInfo?.notice
                         ) {
                             toggleNormalAvatarPatch(patch)
@@ -482,7 +500,7 @@ struct ContentView: View {
                             activeColor: patch.hasAntenna
                                 ? Color(red: 0.94, green: 0.28, blue: 0.28)
                                 : AppTheme.activeGreen,
-                            safety: remoteInfo?.safety,
+                            safety: remoteInfo?.safety ?? .safe,
                             safetyNotice: remoteInfo?.notice
                         ) {
                             toggleFFMaxAvatarPatch(patch)

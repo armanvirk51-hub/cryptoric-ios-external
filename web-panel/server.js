@@ -242,7 +242,8 @@ function parseExpiration(expStr) {
   }
   const num = Number(clean);
   if (!Number.isNaN(num) && num > 0) {
-    return new Date(num * 1000).toISOString();
+    const ms = num > 1e12 ? num : num * 1000;
+    return new Date(ms).toISOString();
   }
   const parsed = Date.parse(clean.replace(' ', 'T') + (clean.includes('T') || clean.includes('Z') ? '' : 'Z'));
   if (!Number.isNaN(parsed)) {
@@ -509,7 +510,8 @@ app.post('/api/admin/keys/verify', requireAdmin, async (req, res) => {
     const json = first !== -1 && last !== -1 ? JSON.parse(raw.slice(first, last + 1)) : {};
 
     const success = json.success === true || json.success === 1 || json.success === 'true' || json.success === '1';
-    const expiresRaw = json.expires || json.expiry || json.info?.subscriptions?.[0]?.expiry || null;
+    let expiresRaw = json.expires ?? json.expiry ?? json.data?.expires_timestamp ?? json.data?.expires_at ?? json.info?.subscriptions?.[0]?.expiry ?? null;
+    if (expiresRaw === false) expiresRaw = null;
     const expiresAt = parseExpiration(expiresRaw);
 
     const state = await loadState();
