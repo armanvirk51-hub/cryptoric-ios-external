@@ -433,12 +433,13 @@ final class LicenseManager: ObservableObject {
             }
         }
 
+        let rawSuccess: Any? = json["success"] ?? json["ok"] ?? json["valid"]
         let successVal: Bool
-        if let boolVal = json["success"] as? Bool {
+        if let boolVal = rawSuccess as? Bool {
             successVal = boolVal
-        } else if let intVal = json["success"] as? Int {
+        } else if let intVal = rawSuccess as? Int {
             successVal = (intVal == 1)
-        } else if let strVal = json["success"] as? String {
+        } else if let strVal = rawSuccess as? String {
             let s = strVal.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             successVal = (s == "true" || s == "1")
         } else {
@@ -446,7 +447,8 @@ final class LicenseManager: ObservableObject {
         }
 
         let messageVal = json["message"] as? String
-        let tokenVal   = json["session_token"] as? String
+        let tokenVal   = (json["session_token"] as? String)
+            ?? ((json["data"] as? [String: Any])?["session_token"] as? String)
 
         var expiresVal: String? = nil
         if let exp = json["expires"], !(exp is NSNull) {

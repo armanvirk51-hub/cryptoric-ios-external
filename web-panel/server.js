@@ -523,15 +523,17 @@ app.post('/api/admin/keys/verify', requireAdmin, async (req, res) => {
     const last = raw.lastIndexOf('}');
     const json = first !== -1 && last !== -1 ? JSON.parse(raw.slice(first, last + 1)) : {};
 
-    const success = json.success === true || json.success === 1 || json.success === 'true' || json.success === '1';
+    const rawSuccess = json.success ?? json.ok ?? json.valid;
+    const success = rawSuccess === true || rawSuccess === 1 || rawSuccess === 'true' || rawSuccess === '1';
 
     // Release the temporary session created by this admin check
-    if (success && json.session_token) {
+    const sessionToken = json.session_token ?? json.data?.session_token ?? null;
+    if (success && sessionToken) {
       const disconnectForm = new URLSearchParams({
         action: 'disconnect',
         identifier: CRYPTORIC_AUTH.identifier,
         secret: CRYPTORIC_AUTH.secret,
-        session_token: String(json.session_token)
+        session_token: String(sessionToken)
       });
       fetch(CRYPTORIC_AUTH.apiBaseURL, {
         method: 'POST',
