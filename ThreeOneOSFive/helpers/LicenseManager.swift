@@ -16,7 +16,7 @@ final class LicenseManager: ObservableObject {
     private static let apiSecret     = "c263bb77d1dd8b48864e59d51151eb947444df915b73e1b3af82cc95552a5b66"
     private static let apiBaseURL    = "https://cryptoricauthv2.alwaysdata.net/api/v1"
     private static let appVersion    = "2.4.9"
-    private static let heartbeatIntervalSeconds: TimeInterval = 45.0
+    private static let heartbeatIntervalSeconds: TimeInterval = 5.0
     // ────────────────────────────────────────────────────────────────────────
 
     @Published private(set) var expirationDate: Date?
@@ -33,6 +33,7 @@ final class LicenseManager: ObservableObject {
 
     private var sessionToken: String?
     private var heartbeatTask: Task<Void, Never>?
+    nonisolated(unsafe) private var foregroundObserver: NSObjectProtocol?
 
     init() {
         let key = string(for: keyAccount) ?? UserDefaults.standard.string(forKey: "cryptoric_key")
@@ -46,6 +47,27 @@ final class LicenseManager: ObservableObject {
             isActive = true
         } else {
             isActive = false
+        }
+
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isActive else { return }
+                if let token = self.sessionToken, !token.isEmpty {
+                    await self.sendHeartbeat(sessionToken: token)
+                } else {
+                    self.beginLaunchSession()
+                }
+            }
+        }
+    }
+
+    deinit {
+        if let observer = foregroundObserver {
+            NotificationCenter.default.removeObserver(observer)
         }
     }
 
@@ -292,6 +314,13 @@ final class LicenseManager: ObservableObject {
     }
 
     private func sendHeartbeat(sessionToken token: String) async {
+        // Local expiry guard
+        if let exp = expirationDate, Date() > exp {
+            deactivate()
+            message = "License has expired."
+            return
+        }
+
         let params = [
             URLQueryItem(name: "action",        value: "heartbeat"),
             URLQueryItem(name: "identifier",    value: Self.apiIdentifier),
@@ -301,6 +330,7 @@ final class LicenseManager: ObservableObject {
 
         guard let (json, _, _) = try? await Self.postForm(params: params) else { return }
 
+        // Check explicit terminate flag
         let terminateVal: Bool
         if let b = json["terminate"] as? Bool {
             terminateVal = b
@@ -312,8 +342,33 @@ final class LicenseManager: ObservableObject {
             terminateVal = false
         }
 
-        if terminateVal {
-            let reason = (json["message"] as? String) ?? "Session terminated by administrator."
+        // Check if server explicitly rejected the session (paused / stopped / deleted / expired / revoked)
+        let explicitStatus = json["success"] ?? json["ok"] ?? json["valid"]
+        let isRejected: Bool
+        if let b = explicitStatus as? Bool {
+            isRejected = !b
+        } else if let i = explicitStatus as? Int {
+            isRejected = (i == 0)
+        } else if let s = explicitStatus as? String {
+            let clean = s.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            isRejected = (clean == "false" || clean == "0")
+        } else {
+            isRejected = false
+        }
+
+        // Check enforcement directive (e.g. kill, notify_and_exit, terminate, exit)
+        let hasKillEnforcement: Bool
+        if let enforcement = json["enforcement"] as? [String: Any],
+           let action = (enforcement["action"] as? String)?.lowercased() {
+            hasKillEnforcement = ["kill", "kill_process", "notify_and_exit", "terminate", "exit"].contains(action)
+        } else {
+            hasKillEnforcement = false
+        }
+
+        if terminateVal || isRejected || hasKillEnforcement {
+            let reason = (json["message"] as? String)
+                ?? ((json["enforcement"] as? [String: Any])?["custom_message"] as? String)
+                ?? "Session terminated by administrator."
             deactivate()
             message = reason
             return
