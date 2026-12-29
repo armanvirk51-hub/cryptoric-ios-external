@@ -11,13 +11,13 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'virkvirk@0053';
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256').update(`session:${ADMIN_PASSWORD}:cryptoric-v3`).digest('hex');
 const APP_CLIENT_SECRET = 'cryptoric-ios-v3-client-hmac-2026';
 
-// CryptoricAuth (KeyAuth) Config — matches LicenseManager.swift
+// CryptoricAuth v2 Config — matches LicenseManager.swift
 const CRYPTORIC_AUTH = {
-  apiBaseURL: 'https://cryptoricauth.alwaysdata.net/api.php',
-  ownerID: '47',
-  appName: 'ios external',
-  appSecret: 'd31644ba37ed77b7793504f77106f220e9c4b01440781988a202d10275a60105',
-  appVersion: '1.0'
+  apiBaseURL: 'https://cryptoricauthv2.alwaysdata.net/api/v1',
+  appID: '6ad364c6f6a9424dff7e5ca2',
+  identifier: 'f28812223d36ea4d',
+  secret: 'c263bb77d1dd8b48864e59d51151eb947444df915b73e1b3af82cc95552a5b66',
+  appVersion: '2.4.9'
 };
 
 // Optional Vercel KV / Upstash Redis REST persistence (recommended on Vercel)
@@ -499,17 +499,24 @@ app.post('/api/admin/keys/verify', requireAdmin, async (req, res) => {
   }
   const trimmed = key.trim();
   try {
-    const url = new URL(CRYPTORIC_AUTH.apiBaseURL);
-    url.searchParams.set('action', 'verify');
-    url.searchParams.set('key', trimmed);
-    url.searchParams.set('hwid', hwid);
-    url.searchParams.set('ownerid', CRYPTORIC_AUTH.ownerID);
-    url.searchParams.set('name', CRYPTORIC_AUTH.appName);
-    url.searchParams.set('secret', CRYPTORIC_AUTH.appSecret);
-    url.searchParams.set('version', CRYPTORIC_AUTH.appVersion);
+    const form = new URLSearchParams({
+      action: 'verify',
+      identifier: CRYPTORIC_AUTH.identifier,
+      secret: CRYPTORIC_AUTH.secret,
+      key: trimmed,
+      hwid,
+      device: 'Admin Panel',
+      platform: 'Web Panel',
+      client_version: CRYPTORIC_AUTH.appVersion
+    });
 
-    const resp = await fetch(url.toString(), {
-      headers: { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)' }
+    const resp = await fetch(CRYPTORIC_AUTH.apiBaseURL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)'
+      },
+      body: form.toString()
     });
     const raw = await resp.text();
     const first = raw.indexOf('{');
@@ -517,7 +524,32 @@ app.post('/api/admin/keys/verify', requireAdmin, async (req, res) => {
     const json = first !== -1 && last !== -1 ? JSON.parse(raw.slice(first, last + 1)) : {};
 
     const success = json.success === true || json.success === 1 || json.success === 'true' || json.success === '1';
-    let expiresRaw = json.expires ?? json.expiry ?? json.data?.expires_timestamp ?? json.data?.expires_at ?? json.info?.subscriptions?.[0]?.expiry ?? null;
+
+    // Release the temporary session created by this admin check
+    if (success && json.session_token) {
+      const disconnectForm = new URLSearchParams({
+        action: 'disconnect',
+        identifier: CRYPTORIC_AUTH.identifier,
+        secret: CRYPTORIC_AUTH.secret,
+        session_token: String(json.session_token)
+      });
+      fetch(CRYPTORIC_AUTH.apiBaseURL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: disconnectForm.toString()
+      }).catch(() => {});
+    }
+
+    let expiresRaw =
+      json.expires ??
+      json.expiry ??
+      json.expires_at ??
+      json.expires_timestamp ??
+      json.data?.expires_timestamp ??
+      json.data?.expires_at ??
+      json.license?.expires_at ??
+      json.info?.subscriptions?.[0]?.expiry ??
+      null;
     if (expiresRaw === false) expiresRaw = null;
     const expiresAt = parseExpiration(expiresRaw);
 

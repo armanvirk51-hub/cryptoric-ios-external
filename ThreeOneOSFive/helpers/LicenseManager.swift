@@ -4,18 +4,19 @@ import Security
 import UIKit
 
 // MARK: - CryptoricAuth LicenseManager
-// Direct 1-Step License Key Verification for CryptoricAuth API 1.0
-// Docs: https://cryptoricauth.alwaysdata.net/docs/index.html#/
+// Direct License Key Verification + Heartbeat/Killswitch for CryptoricAuth v2 API
+// Docs: https://cryptoricauthv2.alwaysdata.net/docs
 
 @MainActor
 final class LicenseManager: ObservableObject {
 
-    // ─── CryptoricAuth Credentials ──────────────────────────────────────────
-    private static let appName    = "ios external"
-    private static let ownerID    = "47" // Dashboard Owner ID from panel
-    private static let appSecret  = "d31644ba37ed77b7793504f77106f220e9c4b01440781988a202d10275a60105"
-    private static let apiBaseURL = "https://cryptoricauth.alwaysdata.net/api.php"
-    private static let appVersion = "1.0"
+    // ─── CryptoricAuth v2 Credentials ───────────────────────────────────────
+    private static let appID         = "6ad364c6f6a9424dff7e5ca2"
+    private static let apiIdentifier = "f28812223d36ea4d"
+    private static let apiSecret     = "c263bb77d1dd8b48864e59d51151eb947444df915b73e1b3af82cc95552a5b66"
+    private static let apiBaseURL    = "https://cryptoricauthv2.alwaysdata.net/api/v1"
+    private static let appVersion    = "2.4.9"
+    private static let heartbeatIntervalSeconds: TimeInterval = 45.0
     // ────────────────────────────────────────────────────────────────────────
 
     @Published private(set) var expirationDate: Date?
@@ -29,6 +30,9 @@ final class LicenseManager: ObservableObject {
     private let keyAccount       = "license-key"
     private let activatedAccount = "license-activated"
     private let hwidAccount      = "device-hwid"
+
+    private var sessionToken: String?
+    private var heartbeatTask: Task<Void, Never>?
 
     init() {
         let key = string(for: keyAccount) ?? UserDefaults.standard.string(forKey: "cryptoric_key")
@@ -127,8 +131,10 @@ final class LicenseManager: ObservableObject {
                         }
                     }
                     isActive = true
+                    sessionToken = result.sessionToken
                     message  = result.message ?? "Activated successfully!"
                     persistActivation(key: savedKey)
+                    startHeartbeat()
                     RemotePatchStore.sendKeyHeartbeat(key: savedKey, expiresAt: expirationDate, hwid: persistentHWID)
                 } else {
                     // Key was deleted or invalidated on the server
@@ -166,8 +172,10 @@ final class LicenseManager: ObservableObject {
                         }
                     }
                     isActive = true
+                    sessionToken = result.sessionToken
                     message  = result.message ?? "Activated successfully!"
                     persistActivation(key: trimmed)
+                    startHeartbeat()
                     RemotePatchStore.sendKeyHeartbeat(key: trimmed, expiresAt: expirationDate, hwid: persistentHWID)
                 } else {
                     deactivate()
@@ -240,6 +248,13 @@ final class LicenseManager: ObservableObject {
     }
 
     func deactivate() {
+        stopHeartbeat()
+        if let token = sessionToken, !token.isEmpty {
+            sessionToken = nil
+            Task.detached { [token] in
+                await Self.sendDisconnect(sessionToken: token)
+            }
+        }
         delete(keyAccount)
         delete(activatedAccount)
         UserDefaults.standard.removeObject(forKey: "cryptoric_key")
@@ -250,33 +265,115 @@ final class LicenseManager: ObservableObject {
         message   = "Activation removed from this device"
     }
 
-    // MARK: - CryptoricAuth API Verification (GET action=verify)
+    // MARK: - Heartbeat & Remote Killswitch
 
-    private func verifyLicense(key: String) async throws -> CryptoricLicenseResponse {
-        guard var components = URLComponents(string: Self.apiBaseURL) else {
+    private func startHeartbeat() {
+        stopHeartbeat()
+        guard sessionToken != nil else { return }
+
+        heartbeatTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(Self.heartbeatIntervalSeconds * 1_000_000_000))
+                } catch {
+                    break
+                }
+                guard !Task.isCancelled, let self, let token = self.sessionToken, !token.isEmpty else {
+                    break
+                }
+                await self.sendHeartbeat(sessionToken: token)
+            }
+        }
+    }
+
+    private func stopHeartbeat() {
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+    }
+
+    private func sendHeartbeat(sessionToken token: String) async {
+        let params = [
+            URLQueryItem(name: "action",        value: "heartbeat"),
+            URLQueryItem(name: "identifier",    value: Self.apiIdentifier),
+            URLQueryItem(name: "secret",        value: Self.apiSecret),
+            URLQueryItem(name: "session_token", value: token)
+        ]
+
+        guard let (json, _, _) = try? await Self.postForm(params: params) else { return }
+
+        let terminateVal: Bool
+        if let b = json["terminate"] as? Bool {
+            terminateVal = b
+        } else if let i = json["terminate"] as? Int {
+            terminateVal = (i == 1)
+        } else if let s = json["terminate"] as? String {
+            terminateVal = (s.lowercased() == "true" || s == "1")
+        } else {
+            terminateVal = false
+        }
+
+        if terminateVal {
+            let reason = (json["message"] as? String) ?? "Session terminated by administrator."
+            deactivate()
+            message = reason
+            return
+        }
+
+        if let notif = json["notification"] as? [String: Any] {
+            let title = (notif["title"] as? String) ?? "Notice"
+            let body  = (notif["message"] as? String) ?? ""
+            if !body.isEmpty {
+                message = "\(title): \(body)"
+            }
+            if (notif["popup"] as? Bool) ?? true {
+                presentAlert(title: title, message: body)
+            }
+        }
+    }
+
+    private static func sendDisconnect(sessionToken token: String) async {
+        let params = [
+            URLQueryItem(name: "action",        value: "disconnect"),
+            URLQueryItem(name: "identifier",    value: Self.apiIdentifier),
+            URLQueryItem(name: "secret",        value: Self.apiSecret),
+            URLQueryItem(name: "session_token", value: token)
+        ]
+        _ = try? await postForm(params: params)
+    }
+
+    private func presentAlert(title: String, message: String) {
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }),
+              let rootVC = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+            return
+        }
+        var topVC = rootVC
+        while let presented = topVC.presentedViewController {
+            topVC = presented
+        }
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        topVC.present(alert, animated: true)
+    }
+
+    // MARK: - CryptoricAuth v2 API Verification (POST /api/v1, form-urlencoded)
+
+    private static func postForm(params: [URLQueryItem]) async throws -> ([String: Any], HTTPURLResponse, String) {
+        guard let requestURL = URL(string: apiBaseURL) else {
             throw CryptoricError("Invalid API URL configuration")
         }
 
-        let hwid = persistentHWID
-
-        components.queryItems = [
-            URLQueryItem(name: "action",  value: "verify"),
-            URLQueryItem(name: "key",     value: key),
-            URLQueryItem(name: "hwid",    value: hwid),
-            URLQueryItem(name: "ownerid", value: Self.ownerID),
-            URLQueryItem(name: "name",    value: Self.appName),
-            URLQueryItem(name: "secret",  value: Self.appSecret),
-            URLQueryItem(name: "version", value: Self.appVersion)
-        ]
-
-        guard let requestURL = components.url else {
-            throw CryptoricError("Could not build authentication request URL")
-        }
+        var formComponents = URLComponents()
+        formComponents.queryItems = params
+        let encodedBody = formComponents.percentEncodedQuery ?? ""
 
         var request = URLRequest(url: requestURL)
-        request.httpMethod = "GET"
+        request.httpMethod = "POST"
         request.timeoutInterval = 15
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+        request.httpBody = encodedBody.data(using: .utf8)
 
         let (data, response) = try await URLSession.shared.data(for: request)
 
@@ -287,6 +384,43 @@ final class LicenseManager: ObservableObject {
         guard (200...299).contains(http.statusCode) else {
             throw CryptoricError("Server HTTP Error: \(http.statusCode)")
         }
+
+        let rawString = String(data: data, encoding: .utf8) ?? ""
+
+        // Extract clean JSON payload between the first '{' and last '}'
+        var jsonData = data
+        if let firstBrace = rawString.firstIndex(of: "{"),
+           let lastBrace = rawString.lastIndex(of: "}") {
+            let jsonString = String(rawString[firstBrace...lastBrace])
+            if let extractedData = jsonString.data(using: .utf8) {
+                jsonData = extractedData
+            }
+        }
+
+        guard let json = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
+            throw CryptoricError("Invalid response from auth server: \(rawString)")
+        }
+
+        return (json, http, rawString)
+    }
+
+    private func verifyLicense(key: String) async throws -> CryptoricLicenseResponse {
+        let hwid = persistentHWID
+        let deviceName = UIDevice.current.name
+        let platform = "iOS \(UIDevice.current.systemVersion)"
+
+        let params = [
+            URLQueryItem(name: "action",         value: "verify"),
+            URLQueryItem(name: "identifier",     value: Self.apiIdentifier),
+            URLQueryItem(name: "secret",         value: Self.apiSecret),
+            URLQueryItem(name: "key",            value: key),
+            URLQueryItem(name: "hwid",           value: hwid),
+            URLQueryItem(name: "device",         value: deviceName),
+            URLQueryItem(name: "platform",       value: platform),
+            URLQueryItem(name: "client_version", value: Self.appVersion)
+        ]
+
+        let (json, http, _) = try await Self.postForm(params: params)
 
         // Anti-clock-tampering: compare device clock against HTTP Date header
         if let dateStr = http.value(forHTTPHeaderField: "Date") {
@@ -299,60 +433,56 @@ final class LicenseManager: ObservableObject {
             }
         }
 
-        let rawString = String(data: data, encoding: .utf8) ?? ""
-
-        // Extract clean JSON payload between the first '{' and last '}' to strip PHP deprecation warnings / HTML headers
-        var jsonData = data
-        if let firstBrace = rawString.firstIndex(of: "{"),
-           let lastBrace = rawString.lastIndex(of: "}") {
-            let jsonString = String(rawString[firstBrace...lastBrace])
-            if let extractedData = jsonString.data(using: .utf8) {
-                jsonData = extractedData
-            }
+        let successVal: Bool
+        if let boolVal = json["success"] as? Bool {
+            successVal = boolVal
+        } else if let intVal = json["success"] as? Int {
+            successVal = (intVal == 1)
+        } else if let strVal = json["success"] as? String {
+            let s = strVal.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            successVal = (s == "true" || s == "1")
+        } else {
+            successVal = false
         }
 
-        // Try resilient JSON dictionary parsing
-        if let json = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] {
-            let successVal: Bool
-            if let boolVal = json["success"] as? Bool {
-                successVal = boolVal
-            } else if let intVal = json["success"] as? Int {
-                successVal = (intVal == 1)
-            } else if let strVal = json["success"] as? String {
-                let s = strVal.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-                successVal = (s == "true" || s == "1")
+        let messageVal = json["message"] as? String
+        let tokenVal   = json["session_token"] as? String
+
+        var expiresVal: String? = nil
+        if let exp = json["expires"], !(exp is NSNull) {
+            expiresVal = "\(exp)"
+        } else if let exp = json["expiry"], !(exp is NSNull) {
+            expiresVal = "\(exp)"
+        } else if let exp = json["expires_at"], !(exp is NSNull) {
+            expiresVal = "\(exp)"
+        } else if let exp = json["expires_timestamp"], !(exp is NSNull) {
+            if let expBool = exp as? Bool, !expBool {
+                expiresVal = nil
             } else {
-                successVal = false
+                expiresVal = "\(exp)"
             }
-
-            let messageVal = json["message"] as? String
-
-            var expiresVal: String? = nil
-            if let exp = json["expires"] {
-                expiresVal = "\(exp)"
-            } else if let exp = json["expiry"] {
-                expiresVal = "\(exp)"
-            } else if let dataObj = json["data"] as? [String: Any] {
-                if let expTs = dataObj["expires_timestamp"], !(expTs is NSNull) {
-                    if let expBool = expTs as? Bool, !expBool {
-                        expiresVal = nil // Lifetime / no expiry
-                    } else {
-                        expiresVal = "\(expTs)"
-                    }
-                } else if let expAt = dataObj["expires_at"], !(expAt is NSNull) {
-                    expiresVal = "\(expAt)"
+        } else if let dataObj = json["data"] as? [String: Any] {
+            if let expTs = dataObj["expires_timestamp"], !(expTs is NSNull) {
+                if let expBool = expTs as? Bool, !expBool {
+                    expiresVal = nil
+                } else {
+                    expiresVal = "\(expTs)"
                 }
+            } else if let expAt = dataObj["expires_at"], !(expAt is NSNull) {
+                expiresVal = "\(expAt)"
             }
-
-            return CryptoricLicenseResponse(success: successVal, message: messageVal, expires: expiresVal)
+        } else if let licObj = json["license"] as? [String: Any] {
+            if let expAt = licObj["expires_at"], !(expAt is NSNull) {
+                expiresVal = "\(expAt)"
+            }
         }
 
-        // Fallback Codable decoding
-        if let decoded = try? JSONDecoder().decode(CryptoricLicenseResponse.self, from: jsonData) {
-            return decoded
-        }
-
-        throw CryptoricError("Invalid response from auth server: \(rawString)")
+        return CryptoricLicenseResponse(
+            success: successVal,
+            message: messageVal,
+            expires: expiresVal,
+            sessionToken: tokenVal
+        )
     }
 
     // MARK: - Keychain Storage
@@ -396,52 +526,11 @@ final class LicenseManager: ObservableObject {
 
 // MARK: - CryptoricAuth Response Model
 
-private struct CryptoricLicenseResponse: Decodable {
+private struct CryptoricLicenseResponse {
     let success: Bool
     let message: String?
     let expires: String?
-
-    init(success: Bool, message: String?, expires: String?) {
-        self.success = success
-        self.message = message
-        self.expires = expires
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-
-        // Flexible success parsing (handles Bool, Int, String)
-        if let boolVal = try? container.decode(Bool.self, forKey: .success) {
-            self.success = boolVal
-        } else if let intVal = try? container.decode(Int.self, forKey: .success) {
-            self.success = (intVal == 1)
-        } else if let strVal = try? container.decode(String.self, forKey: .success) {
-            let s = strVal.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-            self.success = (s == "true" || s == "1")
-        } else {
-            self.success = false
-        }
-
-        self.message = try? container.decode(String.self, forKey: .message)
-
-        if let expStr = try? container.decode(String.self, forKey: .expires) {
-            self.expires = expStr
-        } else if let expInt = try? container.decode(Int.self, forKey: .expires) {
-            self.expires = String(expInt)
-        } else if let expDouble = try? container.decode(Double.self, forKey: .expires) {
-            self.expires = String(Int64(expDouble))
-        } else if let expAlt = try? container.decode(String.self, forKey: .expiry) {
-            self.expires = expAlt
-        } else if let expAltInt = try? container.decode(Int.self, forKey: .expiry) {
-            self.expires = String(expAltInt)
-        } else {
-            self.expires = nil
-        }
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case success, message, expires, expiry
-    }
+    let sessionToken: String?
 }
 
 // MARK: - Helper Error
