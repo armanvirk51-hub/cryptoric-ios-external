@@ -242,9 +242,9 @@ enum ContainerStore {
 
             for dir in dirs {
                 guard UUID(uuidString: (dir as NSString).lastPathComponent) != nil else { continue }
-                let handle = grantContainerAccess(dir)
+                let access = grantDirectoryOrContainerAccess(dir)
                 defer {
-                    if handle >= 0 { bad_query_release(handle) }
+                    if access.handle >= 0 { bad_query_release(access.handle) }
                 }
 
                 var matchedID: String? = nil
@@ -570,18 +570,18 @@ enum ContainerStore {
             let hasLease = leasedCachePaths.contains(
                 ContainerDiscoveryMerger.canonicalPath(cachePath)
             )
-            let handle: Int64
+            let grant: (handle: Int64, granted: Bool)
             if hasLease || !shouldUseBadQuery {
-                handle = -1
+                grant = (-1, true)
             } else {
-                handle = grantContainerAccess(cachePath)
-                if handle < 0 {
-                    log("browser: LaunchServices traversal grant failed \(cachePath) -> \(handle)")
+                grant = grantDirectoryOrContainerAccess(cachePath)
+                if !grant.granted {
+                    log("browser: LaunchServices traversal grant failed \(cachePath)")
                     continue
                 }
             }
             defer {
-                if handle >= 0 { bad_query_release(handle) }
+                if grant.handle >= 0 { bad_query_release(grant.handle) }
             }
 
             let names = (try? FileManager.default.contentsOfDirectory(atPath: cachePath)) ?? []
@@ -660,14 +660,16 @@ enum ContainerStore {
             return enumerateDirectories(path: path)
         }
 
-        let handle = grantContainerAccess(path)
-        if handle >= 0 {
-            defer { bad_query_release(handle) }
+        let access = grantDirectoryOrContainerAccess(path)
+        if access.granted {
+            defer {
+                if access.handle >= 0 { bad_query_release(access.handle) }
+            }
             if let names = try? FileManager.default.contentsOfDirectory(atPath: path), !names.isEmpty {
                 return names.map { (path as NSString).appendingPathComponent($0) }
             }
         } else {
-            log("browser: root traversal grant failed \(path) -> \(handle)")
+            log("browser: root traversal grant failed \(path)")
         }
 
         return enumerateDirectories(path: path)
@@ -709,11 +711,28 @@ enum ContainerStore {
         )
     }
 
-    static func grantContainerAccess(_ containerPath: String) -> Int64 {
-        guard shouldUseBadQuery else { return -1 }
+    static func grantDirectoryOrContainerAccess(_ containerPath: String) -> (handle: Int64, granted: Bool) {
+        guard shouldUseBadQuery else { return (-1, true) }
         let clean = containerPath.hasSuffix("/") ? String(containerPath.dropLast()) : containerPath
         var pathC = clean.utf8CString.map { Int8($0) }
-        return bad_query(&pathC, true, nil, false)
+        let handle = bad_query(&pathC, true, nil, false)
+        if handle >= 0 {
+            return (handle, true)
+        }
+        var vsError: NSString?
+        if MCMGrantPathAccess(clean, &vsError) {
+            log("grant: VoiceShortcuts/FileProvider granted \(clean)")
+            return (-1, true)
+        }
+        if let vsError {
+            log("grant: VoiceShortcuts/FileProvider failed \(clean): \(vsError)")
+        }
+        return (-1, false)
+    }
+
+    static func grantContainerAccess(_ containerPath: String) -> Int64 {
+        let access = grantDirectoryOrContainerAccess(containerPath)
+        return access.handle
     }
 
     static func containersFromFilesystem() -> [InstalledApp] {

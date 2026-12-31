@@ -1134,10 +1134,10 @@ struct ContentView: View {
                 let diag = ContainerStore.lastResolveDiagnostic
                 if exploitRunning {
                     result = .unavailable("WAIT — Sandbox exploit still running, try again.")
-                } else if !diag.isEmpty && diag != "ok" {
-                    result = .unavailable("FAILED — \(diag)")
                 } else if !exploitReady {
                     result = .unavailable("FAILED — Sandbox inactive on iOS \(AppInfo.osVersion) (\(AppInfo.osBuild)).")
+                } else if !diag.isEmpty && diag != "ok" {
+                    result = .unavailable("FAILED — \(diag)")
                 } else {
                     result = .unavailable("FAILED — Free Fire Normal container not found. Make sure the game is installed.")
                 }
@@ -1187,10 +1187,10 @@ struct ContentView: View {
                 let diag = ContainerStore.lastResolveDiagnostic
                 if exploitRunning {
                     result = .unavailable("WAIT — Sandbox exploit still running, try again.")
-                } else if !diag.isEmpty && diag != "ok" {
-                    result = .unavailable("FAILED — \(diag)")
                 } else if !exploitReady {
                     result = .unavailable("FAILED — Sandbox inactive on iOS \(AppInfo.osVersion) (\(AppInfo.osBuild)).")
+                } else if !diag.isEmpty && diag != "ok" {
+                    result = .unavailable("FAILED — \(diag)")
                 } else {
                     result = .unavailable("FAILED — Free Fire MAX container not found. Make sure the game is installed.")
                 }
@@ -1247,10 +1247,10 @@ struct ContentView: View {
                 let diag = ContainerStore.lastResolveDiagnostic
                 if exploitRunning {
                     result = .unavailable("WAIT — Sandbox exploit still running, try again.")
-                } else if !diag.isEmpty && diag != "ok" {
-                    result = .unavailable("FAILED — \(diag)")
                 } else if !exploitReady {
                     result = .unavailable("FAILED — Sandbox inactive on iOS \(AppInfo.osVersion) (\(AppInfo.osBuild)).")
+                } else if !diag.isEmpty && diag != "ok" {
+                    result = .unavailable("FAILED — \(diag)")
                 } else {
                     result = .unavailable("FAILED — Game container not found. Make sure the game is installed.")
                 }
