@@ -25,6 +25,9 @@ enum ExploitSupportPolicy {
         verifiedIOS27Builds.first { $0.build == build }?.publicBeta
     }
 
+    /// General iOS 27 release support — accepted regardless of minor/patch version.
+    static let verifiedIOS27Range = "27.0–27.x"
+
     /// Returns true if the kernel exploit path is available for this version.
     static func supportsKernelExploit(major: Int, minor: Int, patch: Int) -> Bool {
         guard minor >= 0, patch >= 0 else { return false }

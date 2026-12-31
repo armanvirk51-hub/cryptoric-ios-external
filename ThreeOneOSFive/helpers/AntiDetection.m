@@ -1,4 +1,4 @@
-﻿//
+//
 //  AntiDetection.m
 //  Cryptoric
 //
